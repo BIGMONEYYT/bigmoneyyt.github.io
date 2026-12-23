@@ -1,0 +1,4 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": { "namespace": "android_app", "package_name": "io.github.bigmoneyyt.swordslash27", "sha256_cert_fingerprints": ["F1:58:B5:C0:D0:E7:EC:9D:A6:1C:B8:55:3D:8E:A8:28:CF:1E:EC:8D:97:6B:A3:D8:FE:EA:E9:A3:1D:00:95:2D"] }
+}]
