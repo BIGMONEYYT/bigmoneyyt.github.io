@@ -112,7 +112,7 @@ h=nrm(wr*.8+u*.05+.5); save('cloth',h,.66+u*.05+wr*.16-st*.14-ring*.2+fbm(12,12,
 # 9 meat
 f=warp(fbm(5,34,5,200,.6),0,fbm(3,3,4,201)*.09); fat=ss(.22,.34,warp(fbm(3,10,5,204),0,fbm(3,3,3,205)*.08)); v=cracks(4,3,207,.05,.09,-.2)
 h=nrm(f*.5+fat*.25+v*.35+fbm(5,5,3,208)*.3); save('meat',h,.34+f*.22+fat*.45-v*.1,.022)
-a=np.concatenate(out,0); A='/home/claude/bigmoneyyt.github.io/gutswing/assets/'
+a=np.concatenate(out,0); A='/home/claude/gutswing-next/assets/'
 Image.fromarray(a).save(A+'world-detail.webp',quality=86,method=6)
 Image.fromarray(a[:,:,2].reshape(2,5*N,N).transpose(1,0,2).reshape(5*N,2*N) if 0 else np.concatenate([np.concatenate([o[:,:,2] for o in out[:5]],1),np.concatenate([o[:,:,2] for o in out[5:]],1)],0)).resize((1600,640)).save('/tmp/tex.png')
 # lit preview

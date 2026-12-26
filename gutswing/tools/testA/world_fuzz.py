@@ -4,7 +4,7 @@ try:
  with sync_playwright() as p:
   b=p.chromium.launch(executable_path='/usr/bin/google-chrome',args=ARGS); q=b.new_page(viewport={'width':640,'height':400}); watch(q,errs); q.goto('http://localhost:9138/gutswing/?manual'); ready(q)
   q.click('#where [data-v=solo]'); q.click('#screen')
-  print(q.evaluate('''async()=>{const g=__gut,w=g.world,V=g.THREE.Vector3,L=g.loco,out={}; const spots={lobby:[w.spawn.lobby],forest:w.spawn.forest,ward:w.spawn.ward}; const inp=g.input(); const {Locomotion}=await import('./r/1/js/locomotion.js');
+  print(q.evaluate('''async()=>{const g=__gut,w=g.world,V=g.THREE.Vector3,L=g.loco,out={}; const spots={lobby:[w.spawn.lobby],forest:w.spawn.forest,ward:w.spawn.ward}; const inp=g.input(); const {Locomotion}=await import('./r/2/js/locomotion.js');
   for(const a in spots){ let fell=0,inside=0,maxv=0,top=-99,dist=0,t=0,cost=performance.now(),n=0; const r=new Map();
    for(const s of spots[a]){ L.teleport(s.pos.clone().add(new V(0,.62,0)),s.yaw); inp.yaw=0;inp.pitch=0; L.setInfected(true); const prev=L.head.clone();
     for(let i=0;i<72*60;i++){ if(i%40==0){inp.keys.clear(); const k=Math.random(); if(k<.55)inp.keys.add('KeyW'); else if(k<.9)inp.keys.add('KeyE'); if(Math.random()<.35)inp.jump=.5; inp.yaw+=(Math.random()-.5)*2; inp.pitch=(Math.random()-.4);}

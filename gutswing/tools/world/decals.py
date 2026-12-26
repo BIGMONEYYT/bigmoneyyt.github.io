@@ -96,6 +96,6 @@ q=nd.zoom(np.random.default_rng(92).random((1,30))**1.6,(1,150*S/30),order=1)[0]
 al=np.clip(1-y[:,None]/(q[None,:]*1.1+.08),0,1)**.7*(.4+.6*n);g[...,0]=40;g[...,1]=32;g[...,2]=16;edge=np.clip(np.minimum(np.arange(150*S),150*S-1-np.arange(150*S))/(16.*S),0,1);g[...,3]=al*edge*210*np.clip(y[:,None]*30,0,1);place('drip',Image.fromarray(g.astype(np.uint8)),520,740)
 # bleed colour under alpha, downsample
 a=np.array(A).astype(float);al=a[...,3:]/255;b=np.stack([nd.gaussian_filter(a[...,c]*al[...,0],6) for c in range(3)],-1)/(nd.gaussian_filter(al[...,0],6)[...,None]+1e-4);a[...,:3]=np.where(al>.02,a[...,:3],b)
-Image.fromarray(np.clip(a,0,255).astype(np.uint8)).resize((1024,1024),Image.LANCZOS).save('/home/claude/bigmoneyyt.github.io/gutswing/assets/world-decals.webp',quality=86,method=6,exact=True)
+Image.fromarray(np.clip(a,0,255).astype(np.uint8)).resize((1024,1024),Image.LANCZOS).save('/home/claude/gutswing-next/assets/world-decals.webp',quality=86,method=6,exact=True)
 json.dump({k:[round(v,5) for v in u] for k,u in UV.items()},open('/tmp/decal_uv.json','w'))
 bgk=Image.new('RGBA',(1024,1024),(120,128,112,255));bgk.alpha_composite(A.resize((1024,1024)));bgk.save('/tmp/decals.png')

@@ -1,6 +1,6 @@
 // Nav graph + validation. Runs on the shipped world.bin/world.json exactly as the game decodes them.
 import fs from 'fs';import * as T from 'three';import {MeshBVH} from 'three-mesh-bvh';import {MeshoptDecoder as MD} from 'meshoptimizer';import {rng} from './lib.mjs';import {pathF,pathW,FC} from './organic.mjs';import {doors,ducts,rooms,breaches,vents} from './ward.mjs';
-await MD.ready;const A='/home/claude/bigmoneyyt.github.io/gutswing/assets/';const J=JSON.parse(fs.readFileSync(A+'world.json')),bin=new Uint8Array(fs.readFileSync(A+'world.bin'));const C=J.col;
+await MD.ready;const A='/home/claude/gutswing-next/assets/';const J=JSON.parse(fs.readFileSync(A+'world.json')),bin=new Uint8Array(fs.readFileSync(A+'world.bin'));const C=J.col;
 const v=new Uint8Array(C.nv*12),ib=new Uint8Array(C.ni*4);MD.decodeVertexBuffer(v,C.nv,12,bin.subarray(C.v[0],C.v[0]+C.v[1]));MD.decodeIndexSequence(ib,C.ni,4,bin.subarray(C.i[0],C.i[0]+C.i[1]));const q=new Int32Array(v.buffer),P=new Float32Array(q.length);for(let i=0;i<q.length;i++)P[i]=q[i]/2000;
 const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(P,3));g.setIndex(new T.BufferAttribute(new Uint32Array(ib.buffer),1));const bvh=new MeshBVH(g);const V=T.Vector3,ray=new T.Ray(),tgt={};
 export const cast=(o,d,m,side=T.DoubleSide)=>{ray.origin.copy(o);ray.direction.copy(d).normalize();return bvh.raycastFirst(ray,side,0,m)};const dist=(p,m=2)=>{const r=bvh.closestPointToPoint(p,tgt,0,m);return r?r.distance:m};

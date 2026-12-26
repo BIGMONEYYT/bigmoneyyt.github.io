@@ -1,6 +1,6 @@
 import fs from 'fs';import crypto from 'crypto';import {Worker} from 'worker_threads';import {MeshoptSimplifier as MS,MeshoptEncoder as ME} from 'meshoptimizer';
 import {Soup,clamp} from './lib.mjs';import * as O from './organic.mjs';import {lamps} from './lights.mjs';
-const A='/home/claude/bigmoneyyt.github.io/gutswing/assets/',Q=process.argv.includes('--fast');await MS.ready;await ME.ready;const T0=Date.now(),log=(...a)=>console.log(((Date.now()-T0)/1000).toFixed(1)+'s',...a);
+const A='/home/claude/gutswing-next/assets/',Q=process.argv.includes('--fast');await MS.ready;await ME.ready;const T0=Date.now(),log=(...a)=>console.log(((Date.now()-T0)/1000).toFixed(1)+'s',...a);
 const S=new Soup();const mods=[];for(const n of['lobbyprops','forestprops','ward'])if(fs.existsSync(new URL(n+'.mjs',import.meta.url)))mods.push(await import('./'+n+'.mjs'));
 // 1 organic (cached on source hash; material() is excluded so palette tweaks stay fast)
 const H=Q?.19:.125;const src=fs.readFileSync(new URL('organic.mjs',import.meta.url),'utf8');const hash=crypto.createHash('md5').update(src.split('export function material')[0]+src.split('export function buildOrganic')[1]+fs.readFileSync(new URL('lib.mjs',import.meta.url),'utf8').split('// ---- mesh soup')[0]+H).digest('hex').slice(0,10);const cf='/tmp/org_'+hash;let org;
