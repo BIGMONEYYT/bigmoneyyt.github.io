@@ -1,0 +1,9 @@
+const G=await import('/bigmoneyyt.github.io/gutswing/js/gore.js'); await G.loadGore(); const s=mkscene(false); s.children.forEach(o=>{if(o.isDirectionalLight)o.position.set(2.2,4,2.6)}); const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const wm=new THREE.MeshStandardMaterial({color:0x6a6a5c,roughness:.9}); const w1=new THREE.Mesh(new THREE.BoxGeometry(6,4,.1),wm); w1.position.set(0,2,-1.65); s.add(w1); const w2=new THREE.Mesh(new THREE.BoxGeometry(.1,4,6),wm); w2.position.set(-1.85,2,1.3); s.add(w2);
+const planes=[[V(0,1,0),0],[V(0,0,1),-1.6],[V(1,0,0),-1.8],[V(-1,0,0),-8],[V(0,0,-1),-8]];
+const world={killY:-20,raycast(o,d,m){let b=null;for(const [n,c] of planes){const dn=d.dot(n);if(dn>=-1e-6)continue;const t=(c-o.dot(n))/dn;if(t>=0&&t<=m&&(!b||t<b.distance))b={point:o.clone().addScaledVector(d,t),normal:n.clone(),distance:t,faceIndex:0};}return b;}};
+const g=G.createGore(s,world); const a=APE.createApe({color:0xc08a2a}); s.add(a.group); setPose(a,'climb'); const out=[]; const C=()=>cam([1.9,1.7,2.6],[-.2,.65,-.2],48); const go=t=>{for(let i=0;i<Math.round(t*72);i++)g.update(1/72);}; const S=(c=C(),w=640,h=560)=>out.push(shoot(s,c,w,h));
+g.hit(V(.0,.75,-.15),V(-.3,.1,-1).normalize(),.9,0xc08a2a); a.wound(V(0,.75,-.15),.8); setPose(a,'climb'); go(.07); S();
+g.clear(); a.setVisible(false); g.burst(a,V(-.4,.2,-1).normalize(),0xc08a2a); go(.1); S(); go(.4); S(); go(1.5); S(); window.st=g.stats(); go(2); S(cam([.5,.9,1.2],[-.2,.1,-.3],50)); S(cam([.2,1.1,.6],[-.5,.9,-1.6],50)); go(20); S();
+g.clear(); a.setVisible(true); a.sever('right'); setPose(a,'fists'); g.limb(V(.3,.8,0),V(.6,.3,.2),0xc08a2a,'right'); go(.16); S(cam([1.4,1.3,-1.4],[.2,.7,0],50)); g.clear(); g.setLevel('goo'); a.setVisible(false); g.burst(a,V(-.4,.2,-1).normalize(),0xc08a2a); go(.25); S(); go(1.5); S();
+console.warn(JSON.stringify(window.st)); return out;

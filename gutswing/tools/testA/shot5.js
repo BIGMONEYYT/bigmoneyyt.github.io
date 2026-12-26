@@ -1,0 +1,12 @@
+const {gripQuat}=await import('./js/ape.js'); const V=g.THREE.Vector3,Q=g.THREE.Quaternion; const base=g.input();
+for(let i=0;i<60;i++){g.step(1/72);g.present(1/72)}
+const mk=(s,p,f,n)=>({...base[s],pos:p,quat:gripQuat(new Q(),s,f,n),fingers:{index:.1,grip:.1,thumb:.1}});
+const fake={head:{pos:new V(0,1.5,0),quat:new Q()},left:mk('left',new V(-.24,1.2,-.4),new V(0,.2,-1),new V(0,-1,0)),right:mk('right',new V(.24,1.2,-.4),new V(0,.2,-1),new V(0,-1,0)),turnAxis:0,sample(){return true},pulse(){}};
+const S=()=>{for(let i=0;i<40;i++){g.step(1/72);g.present(1/72)} window.note_=[g.loco.left.touching,g.loco.right.touching,g.loco.left.surface&&g.loco.left.surface.type,g.loco.left.normal.toArray().map(x=>+x.toFixed(1)).join()]};
+const wall=(area,type)=>{ const L=g.game.graph; for(const n of g.world.nav.nodes){ if(n.area!==area||Math.abs(n.n.y)>.25||n.p.y>(area==='ward'?7:2.2))continue; const o=n.p.clone().addScaledVector(n.n,.2),h=g.world.raycast(o,n.n.clone().negate(),.5); if(!h||g.world.surfaceOf(h.faceIndex).type!==type)continue; if(!L.clear(n.p.clone().addScaledVector(n.n,.05),n.p.clone().addScaledVector(n.n,.75),.17))continue; return n;} };
+const climb=(area,type,tilt)=>()=>{const n=wall(area,type); if(!n){window.note_='none '+type;return;} fake.head.pos.set(0,1.5,0); fake.head.quat.setFromAxisAngle(new V(1,0,0),.12);
+ Object.assign(fake.left,mk('left',new V(-.24,1.62,-.35),new V(.15,1,-tilt),new V(.25,-.25,-1))); Object.assign(fake.right,mk('right',new V(.24,1.5,-.35),new V(-.15,1,-tilt),new V(-.25,-.25,-1)));
+ g.begin(fake); g.loco.teleport(n.p.clone().addScaledVector(n.n,.5),Math.atan2(n.n.x,n.n.z)); g.loco.gravity=0; for(let i=0;i<260;i++){ for(const s of ['left','right']) fake[s].pos.z-=g.loco[s].touching?.0012:.004; g.loco.velocity.set(0,0,0); g.step(1/72); if(i>80&&g.loco.left.touching&&g.loco.right.touching&&g.game.view.mine.slap.left.flat>.9)break; g.present(1/72);} window.note_=[area,type,g.loco.left.touching,g.loco.right.touching,(g.game.view.mine.slap.left.flat).toFixed(2)]; g.loco.gravity=9.81; };
+return [()=>{g.begin(fake); fake.head.quat.setFromAxisAngle(new V(1,0,0),-.75); fake.left.pos.y=fake.right.pos.y=1.02; S()},
+ ()=>{Object.assign(fake.left,mk('left',new V(-.24,1.02,-.4),new V(.2,-.75,-1),new V(0,-1,.75)));Object.assign(fake.right,mk('right',new V(.24,1.02,-.4),new V(-.2,-.75,-1),new V(0,-1,.75))); S()},
+ climb('forest','bark',.05), climb('ward','bone',.6),climb('ward','metal',.4), climb('lobby','bark',.5)];

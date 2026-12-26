@@ -1,0 +1,12 @@
+const MO=await import('/bigmoneyyt.github.io/gutswing/js/monster.js'); await MO.loadMonster(); const s=mkscene(true); const m=MO.createMonster(); s.add(m.group); const out=[]; const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const sim=(state,v,T,mouth,o={})=>{ const p=o.p?V(...o.p):V(0,0,v*T); const vel=o.v?V(...o.v):V(0,0,-v); m.setMouth(mouth); m.state.init=false; const start=p.clone().addScaledVector(vel,0); for(let t=0;t<T;t+=1/60){ start.addScaledVector(vel,1/60); m.update(1/60,{pos:start,vel,yaw:0,state,climbNormal:o.n?V(...o.n):null}); } return start; };
+const S=(c,t,f=38,w=520,h=560)=>{ const k=cam(c,t,f); shoot(s,k,w,h); m.update(0,last); out.push(shoot(s,k,w,h)); }; let last;
+const go=(state,v,T,mouth,o)=>{ const p=sim(state,v,T,mouth,o); last={pos:p,vel:o&&o.v?V(...o.v):V(0,0,-v),yaw:0,state,climbNormal:o&&o.n?V(...o.n):null}; return p; };
+go('idle',0,1,0); S([1.3,1.5,-3.6],[0,1.05,-.2]); S([.75,1.7,-1.9],[0,1.5,-.5],40);
+go('stalk',1.2,2,0); S([3.2,1.2,-1.6],[0,.95,-.3]);
+let p=go('chase',5.5,1.5,.6); S([p.x+2.6,1.1,p.z-3.0],[p.x,.9,p.z-.3]); p=go('chase',5.5,1.62,.6); S([p.x+3.6,1.0,p.z],[p.x,.9,p.z-.3]);
+go('scream',0,1.4,1); S([.9,1.4,-4.0],[0,1.35,0],42); S([.25,1.9,-2.0],[0,1.75,-.1],40);
+go('attack',0,1.2,1); S([1.6,1.3,-3.4],[0,1.2,-.5],42);
+const wall=new THREE.Mesh(new THREE.BoxGeometry(8,8,.2),new THREE.MeshStandardMaterial({color:0x4a4a40,roughness:.95})); wall.position.set(0,4,.1); s.add(wall); p=go('stalk',0,2.2,.2,{n:[0,0,-1],p:[0,1,0],v:[0,1.4,0]}); S([2.2,3.2,-3.6],[p.x,p.y+.3,p.z-.4],44); s.remove(wall);
+go('stalk',1,1,.5); S([1,1.6,-8],[0,1.0,0],38); S([3,1.7,-30],[0,1,0],12); go('scream',0,1,1); S([3,1.7,-30],[0,1,0],38);
+return out;

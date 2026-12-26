@@ -1,0 +1,4 @@
+const {gripQuat}=await import('./js/ape.js'); const V=g.THREE.Vector3; const run=(n)=>{for(let i=0;i<n;i++){g.step(1/72); if(i%6==0) g.present(1/12)}};
+run(80); const base=g.input(); 
+const fake={head:{pos:new V(0,1.5,0),quat:new g.THREE.Quaternion().setFromAxisAngle(new V(1,0,0),-.5)},left:{...base.left,pos:new V(-.02,1.2,-.38),quat:gripQuat(new g.THREE.Quaternion(),'left',new V(1,.1,-.15),new V(0,-1,-.6))},right:{...base.right,pos:new V(.35,1.1,-.4),quat:gripQuat(new g.THREE.Quaternion(),'right',new V(0,0,-1),new V(0,-1,0))},turnAxis:0,sample(){return true},pulse(){}};
+return [()=>{g.game.start('ROT'); g.begin(fake); for(let i=0;i<40;i++){g.step(1/72);g.present(1/72)} window.note_=g.hud.key},()=>{fake.head.quat.set(0,0,0,1);g.game.start('TAG'); for(let i=0;i<60;i++){g.step(1/72);g.present(1/72)} window.note_=g.hud.key}];

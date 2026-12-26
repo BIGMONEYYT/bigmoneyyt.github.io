@@ -1,0 +1,7 @@
+<!doctype html><style>body{margin:0;background:#000}</style><script type="importmap">{"imports":{"three":"/gutswing/vendor/three.module.min.js","three-mesh-bvh":"/gutswing/vendor/three-mesh-bvh.js"}}</script><canvas id=c></canvas>
+<script type=module>
+import * as THREE from 'three';import {buildWorld} from '/gutswing/js/world.js';
+const r=new THREE.WebGLRenderer({canvas:c,antialias:true,preserveDrawingBuffer:true});r.setSize(1100,700);const s=new THREE.Scene(),cam=new THREE.PerspectiveCamera(80,1100/700,.05,400);
+const t0=performance.now();const w=await buildWorld(s,r);window.loadMs=performance.now()-t0;window.w=w;window.THREE=THREE;window.scene=s;window.cam=cam;window.R=r;window.nw=new Set();
+if(location.search.includes('term')){const m=await import('/gutswing/js/terminal.js');window.mkTerm=m.createTerminal}
+window.shot=(p,q,fov)=>{cam.fov=fov||80;cam.updateProjectionMatrix();cam.position.set(...p);cam.lookAt(...q);cam.updateMatrixWorld();w.update(10,cam.position);r.info.reset();r.render(s,cam);return{draws:r.info.render.calls,tris:r.info.render.triangles}};window.ready=1</script>

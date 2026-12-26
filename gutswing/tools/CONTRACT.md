@@ -1,0 +1,63 @@
+# GUTSWING v0.1 - WebXR prototype contract
+Site root: /home/claude/bigmoneyyt.github.io/gutswing/ (static GitHub Pages; no build step, no network requests off-site, relative URLs only).
+Dev tools/build scripts/tests go in /home/claude/gutswing-tools/ (NOT in the site). DO NOT git commit or push. Only edit files you own.
+Target: Meta Quest 2/3 browser WebXR, 72 fps. Budget whole frame: <=130 draw calls, <=450k tris, no realtime shadows, no post-processing, MSAA on, foveation on. No per-frame allocations in hot loops.
+three r180 via importmap: "three" -> ./vendor/three.module.min.js ; "three-mesh-bvh" -> ./vendor/three-mesh-bvh.js
+Units metres, Y up, -Z forward. Original art only: never copy Gorilla Tag meshes, names, logos, maps.
+Tone: splatstick horror. Gore only between cartoon-proportioned apes/monsters. No blood on the player's view/camera. No humans.
+
+## Quality bar (the user is very picky)
+No blocky primitive look, no floaty/broken arms, no "AI slop". Organic sculpted forms, confident silhouettes, baked AO in vertex colours, coherent materials. Render screenshots, LOOK at them with Read, and iterate until they are truly good.
+
+## A - core & gameplay. Owns: index.html, js/main.js, js/locomotion.js, js/xrinput.js, js/modes.js, js/bots.js, js/settings.js
+## B - characters & gore. Owns: js/ape.js, js/monster.js, js/gore.js, assets/*.bin|*.glb|*.json|*.png for characters
+## C - world, lobby, computer, audio. Owns: js/world.js, js/terminal.js, js/audio.js, world assets
+
+### B exports
+ape.js: `await loadApe()`; `createApe({color:0x..., local:false})` -> {
+  group: Object3D (world-space root, add to scene),
+  update(dt, pose) pose={head:{pos:Vector3,quat:Quaternion}, left:{pos,quat}, right:{pos,quat}, fingers?:{left:{index,grip,thumb},right:{...}} 0..1} all WORLD space. Hands go exactly at pose hand positions (palm centre). Two-bone IK, elbows out/down, arm never stretches: if out of reach the shoulder/clavicle leans, then hand stays at pose.
+  setColor(hex), setInfected(bool) (rot look: exposed ribs, fungus, glowing eyes), setBlood(0..1) (blood on hands/forearms),
+  sever('left'|'right') / regrow(side) (arm becomes jagged bone claw with the SAME reach), wound(worldPoint, amount), setVisible(bool), dispose() }
+  local:true = the player's own body seen in first person: head hidden, torso+arms visible and correct when looking down.
+  Hand quaternion convention: three.js grip space (controller.grip): B must map to palm so a relaxed controller grip gives natural palm-down fists/hands. Hands have thumb + 2 thick fingers.
+  Proportions: head-centre to ground ~ player real; arms long: usable reach 1.5 m from head centre max; hand contact sphere radius 0.05; head collider radius 0.15; body capsule r 0.15 h 0.5 below head. No legs needed below hips? -> give a gorilla torso with short tucked legs like a fan game ape.
+monster.js: `await loadMonster()`; `createMonster()` (Choirmaw: tall thin pale ape-thing whose ribcage opens sideways as a second mouth with rows of small teeth; readable at 30 m) -> { group, update(dt, {pos, vel, yaw, state:'idle'|'stalk'|'chase'|'scream'|'attack', climbNormal?}), setMouth(0..1), dispose }  Limb animation procedural with planted hands/feet (no sliding).
+gore.js: `createGore(scene, world)` -> { hit(point, dir, power 0..1, color?), burst(apeOrPos, dir, color) (whole body splits: chunks, ribs, spine, limbs + blood), limb(point, dir, color, side), update(dt), setLevel('goo'|'bloody'|'feral'), clear() }
+  Pools only: 40 chunks, 80 wall/floor splats (instanced decals that fade wet red -> brown), 300 instanced blood droplets. Chunks bounce with world.raycast then sleep.
+  gore levels: goo = neon slime no body parts; bloody = blood no severed pieces; feral = everything.
+
+### C exports
+world.js: `await buildWorld(scene, renderer)` -> {
+  colliderGeometry: BufferGeometry (indexed, static, world space, watertight-ish, simplified), surfaceOf(faceIndex) -> {type:'bark'|'concrete'|'bone'|'metal'|'meat'|'ice'|'wood'|'dirt', slip:number|null}  (slip null => default),
+  spawn: {lobby:{pos,yaw}, forest:{pos,yaw}[], ward:{pos,yaw}[]}, nav: {nodes:[{p:Vector3, n:Vector3 surface normal, area:'lobby'|'forest'|'ward'}], links:[[i,j]...]} dense graph incl. tree trunks/branches/walls/ceilings so bots can climb,
+  areaAt(pos)-> 'lobby'|'forest'|'ward', generators:[{pos, setProgress(0..1), setOn(bool), object}], exits:[{pos,setOpen(bool)}], terminalPos, mirror?, killY, update(dt, playerPos), raycast(origin,dir,maxDist)-> {point,normal,distance,faceIndex}|null }
+  Places joined physically by tunnels (no loading): The Stump (hollow giant tree lobby w/ climbing playground), Gutterwood (dead forest, tall climbable trees, branches), Ward Nine (abandoned ape hospital, 2 floors, vents, loops, sick green + emergency red).
+  Spawn floors at y=0-ish. Baked-look lighting in vertex colours/procedural canvas textures (generated once), fog, max 1 directional + 1 hemisphere light, distance culling per area.
+terminal.js: `createTerminal(world, settings, handlers)` -> { group, update(dt, handPositions:[Vector3,Vector3]) , press(key), setStatus(text) } GUTS-OS computer: beige curved green CRT (canvas texture), big physical keys pressed by hands/finger tips with travel + click + debounce. Tabs: MODE (CASUAL/TAG/INFECTION/ROT), COLOR (R G B 0-9), TURN (SNAP/SMOOTH/OFF + speed), GORE (GOO/BLOODY/FERAL), ROOM ("PRIVATE ROOMS COMING NEXT UPDATE"), HELP. Calls settings.set(key,val) and handlers.startMode(id).
+audio.js: `createAudio()` -> { unlock(), setListener(camera), play(name, {pos?, gain?, rate?}), loop(name,{pos|object,gain})->{setGain,setPos,stop}, setHeartbeat(0..1) } All synthesised WebAudio (no files). names: slap_bark slap_concrete slap_metal slap_meat slap_dirt slap_wood slap_bone, hit, crack, tear, splat, burst, scream, ribs_creak, hum, tag, round_start, round_end, key, gen_on, generator, ambience_lobby, ambience_forest, ambience_ward
+
+### A details
+settings.js: `settings.get(k)`, `set(k,v)`, `on(k,fn)`; persisted in localStorage (try/catch). keys: mode turnMode turnSpeed gore colorR colorG colorB (0-9) vignette
+locomotion.js: faithful port of /home/claude/another-axiom/gorillalocomotion/Player.cs using three-mesh-bvh sphere casts. Real prefab values: velocityHistorySize 8, maxArmLength 1.5, unStickDistance 1, velocityLimit 0.4, maxJumpSpeed 6.5, jumpMultiplier 1.1, minimumRaycastDistance 0.05, defaultSlideFactor 0.03, defaultPrecision 0.995; mass 1, drag 0, gravity 9.81, zero-friction body, head r .15, body capsule r .15 h .5. Infected: mult 1.3 / max 8.5.
+Every module must handle missing siblings gracefully only during dev; final code assumes contract.
+
+## ADDENDUM 2 - MULTIPLAYER (user request, now part of v0.1)
+- Players: up to 10 per room. Public rooms fill with bots up to 6 total apes; a bot leaves whenever a real player joins. PRIVATE ROOMS (code) HAVE ZERO BOTS, ever. settings/const BOTS_ENABLED in bots.js so bots can later be removed in one line. In a private room alone, TAG etc. wait for 2+ players (Casual always works); Rot with no bots needs 2+ and one PLAYER becomes the monster/hunter (use ape setInfected look for a player-hunter; AI Choirmaw may still hunt since it is a monster, not a bot: default = AI Choirmaw hunts).
+- Bots must be genuinely good: predictive interception, juking, breaking line of sight, climbing to escape, teamwork (split up in infection, some do generators in Rot), human reaction delay 180-350 ms, mistakes occasionally, varied skill/personality. No cheating speed, no wall knowledge beyond recent sight/sound.
+- HOST AUTHORITY: whoever hosts the room runs modes.js + bots + monster. Others send pose + requests. Solo/offline = you are the host with no peers; same code path.
+- net.js (owned by the lead, not by you) exports `createNet({getProfile})` -> {
+   state:'offline'|'connecting'|'online', isHost, room:{code, private}|null, myId, peers: Map<id,{id,name,color:[r,g,b],lastSeen}>,
+   joinPublic(), joinPrivate(code), leave(),
+   sendPose(Float32Array|plain pose) called at 20 Hz: {h:[x,y,z,qx,qy,qz,qw], l:[...], r:[...], f:[li,lg,lt,ri,rg,rt], s:flags},
+   getPose(id, outPose) -> bool  (interpolated ~100 ms behind; fills {head,left,right,fingers} contract pose),
+   sendEvent(type, data, toId?) (reliable; to host when toId omitted and we are a client; to everyone when host), 
+   setWorldState(obj) host only (<=10 Hz reliable-latest snapshot: mode, phase, timer, roles, scores, generators, exits),
+   setNpcPoses([{id,kind:'bot'|'monster',name,color,pose|monsterState}]) host only 15 Hz; getNpc(id,out), npcs Map on clients,
+   on(evt, fn): 'join','leave','event'(type,data,fromId),'world'(obj),'host'(isHost, lastWorld),'status'(text),'kicked'(reason),
+   kick(id), players(): [{id,shortId,name,isHost,isMe}] }
+- A must structure modes.js as: HostSim (authoritative, serialisable world state, can be restored from lastWorld on host migration) + ClientView (applies world + events). Player-vs-player hits/tags: client detects its own hand touching someone, sends event 'hit' {target, side, power, point, dir}; host validates distance generously (<=0.9 m allowing latency) + cooldown and broadcasts 'fx' events (hit, sever, burst, tag, respawn...) that everyone renders with gore/audio.
+- main.js: landing page asks once for "META USERNAME" (typed; web pages cannot read it), stored locally, editable; note under it: "Use your headset username, not your real name". Then PLAY ONLINE (public) / private code field / ENTER VR. Name tags float above other players' heads (canvas sprite, readable to 12 m, hidden in Hunt-like situations not needed).
+- URL ?room=CODE joins that private room after pressing play.
+- terminal.js (C): ROOM tab now REAL: type a 4-10 char code with a full letters+digits keyboard, ENTER -> handlers.joinPrivate(code); RANDOM -> handlers.joinPrivate(random 6 chars); PUBLIC -> handlers.joinPublic(); LEAVE. New PLAYERS tab lists name + short ID + (HOST), select one -> KICK (only if handlers.isHost()) and MUTE-not-applicable. handlers.getStatus() -> {state, code, private, players:[...], isHost}. MODE changes only by host (show HOST PICKS THE MODE).
+- No voice chat in v0.1.

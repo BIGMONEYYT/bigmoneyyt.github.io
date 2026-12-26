@@ -1,0 +1,4 @@
+import * as THREE from 'three'; export async function loadApe(){} export const HAND_TUNE={roll:0,pitch:0};
+export function createApe({color=0x888888,local=false}){const group=new THREE.Group(),m=new THREE.MeshLambertMaterial({color}),b=new THREE.Mesh(new THREE.CapsuleGeometry(.2,.3),m),h=new THREE.Mesh(new THREE.SphereGeometry(.16),m),L=new THREE.Mesh(new THREE.BoxGeometry(.05,.14,.1),m),R=L.clone();h.visible=!local;group.add(b,h,L,R);
+return{group,calls:[],update(dt,p){h.position.copy(p.head.pos);b.position.copy(p.head.pos);b.position.y-=.35;L.position.copy(p.left.pos);L.quaternion.copy(p.left.quat);R.position.copy(p.right.pos);R.quaternion.copy(p.right.quat)},setColor(c){m.color.set(c)},setInfected(){},setBlood(){},sever(){},regrow(){},wound(){},clearWounds(){},setVisible(v){group.visible=v},dispose(){}}}
+export function gripQuat(q){return q}

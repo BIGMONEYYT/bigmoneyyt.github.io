@@ -1,0 +1,438 @@
+// AI apes and the Choirmaw's brain-stem: route finding over the climb graph, ballistic leaps between
+// real hand holds, and tumbling when they are knocked loose. Nothing here teleports or passes walls.
+import { Vector3, Quaternion, Euler } from 'three';
+import { Hit } from './locomotion.js';
+import { gripQuat } from './ape.js';
+
+// Flip to false to take bots out of the game for good. Private rooms never have any.
+export const BOTS_ENABLED = true;
+export const FILL_TO = 6; // public rooms and solo play are topped up to this many apes
+
+const G = 9.81, UP = new Vector3(0, 1, 0);
+const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3(), _e = new Vector3(), _hit = new Hit();
+const _q = new Quaternion(), _eu = new Euler(0, 0, 0, 'YXZ');
+const rand = (a, b) => a + Math.random() * (b - a);
+const smooth = (x) => x * x * (3 - 2 * x);
+
+export class NavGraph {
+  constructor(world, collider) {
+    this.collider = collider; const { nodes, links } = world.nav;
+    this.nodes = nodes; const n = nodes.length; this.n = n;
+    this.adj = Array.from({ length: n }, () => []);
+    this.perch = nodes.map((node) => { // where a head sits when hanging on at this node
+      const from = _a.copy(node.p).addScaledVector(node.n, 0.06);
+      let d = node.n.y > 0.7 ? 0.56 : 0.48;
+      if (collider.sphereCast(from, 0.05, node.n, d + 0.12, _hit)) d = Math.max(0.2, _hit.distance - 0.1);
+      return new Vector3().copy(node.p).addScaledVector(node.n, d);
+    });
+    for (const [i, j] of links) if (i !== j && nodes[i] && nodes[j]) { this.adj[i].push(j); this.adj[j].push(i); }
+    this.legs = new Map();
+    this.g = new Float32Array(n); this.f = new Float32Array(n); this.from = new Int32Array(n); this.mark = new Int32Array(n); this.stamp = 0;
+    this.heap = [];
+    this._groups();
+    this._near = [];
+  }
+  // A leap from perch i to perch j: how long it takes and whether the air between is clear.
+  leg(i, j) {
+    const key = i * this.n + j; let leg = this.legs.get(key);
+    if (leg) return leg;
+    leg = { ok: false, time: 0 }; const A = this.perch[i], B = this.perch[j], dist = A.distanceTo(B);
+    for (const speed of [4.6, 3.4, 6, 2.5]) {
+      const T = Math.max(0.24, dist / speed), vy = (B.y - A.y) / T + 0.5 * G * T;
+      if (Math.hypot((B.x - A.x) / T, vy, (B.z - A.z) / T) > 7.6) continue;
+      if (this.arcClear(A, B, T, 0.13)) { leg.ok = true; leg.time = T; break; }
+    }
+    this.legs.set(key, leg); return leg;
+  }
+  arcClear(A, B, T, r) {
+    const N = 6, vx = (B.x - A.x) / T, vy = (B.y - A.y) / T + 0.5 * G * T, vz = (B.z - A.z) / T;
+    _b.copy(A);
+    for (let k = 1; k <= N; k++) {
+      const t = T * k / N; _c.set(A.x + vx * t, A.y + vy * t - 0.5 * G * t * t, A.z + vz * t); _d.subVectors(_c, _b);
+      if (this.collider.sphereCast(_b, r, _d, _d.length(), _hit)) return false;
+      _b.copy(_c);
+    }
+    return true;
+  }
+  clear(a, b, r = 0) { _d.subVectors(b, a); const l = _d.length(); return r ? !this.collider.sphereCast(a, r, _d, l, _hit) : !this.collider.rayCast(a, _d, l, _hit); }
+  nearest(pos, maxDist = 4, needClear = true, filter) {
+    const near = this._near; near.length = 0; const m2 = maxDist * maxDist;
+    for (let i = 0; i < this.n; i++) {
+      if (!this.adj[i].length || (filter && !filter(i))) continue;
+      const d = this.perch[i].distanceToSquared(pos); if (d < m2) near.push([d, i]);
+    }
+    near.sort((x, y) => x[0] - y[0]);
+    for (let k = 0; k < Math.min(near.length, 10); k++) if (!needClear || this.clear(pos, this.perch[near[k][1]], 0.1)) return near[k][1];
+    return -1;
+  }
+  // Which nodes can reach each other. Goals are only ever picked inside the group a bot is standing in.
+  _groups() {
+    const { n, adj, nodes } = this, comp = this.comp = new Int32Array(n).fill(-1), stack = []; this.groups = [];
+    for (let i = 0; i < n; i++) {
+      if (comp[i] >= 0) continue; const id = this.groups.length, g = { all: [], area: {} }; this.groups.push(g); comp[i] = id; stack.push(i);
+      while (stack.length) { const c = stack.pop(); g.all.push(c); (g.area[nodes[c].area] ||= []).push(c); for (const m of adj[c]) if (comp[m] < 0 && this.leg(c, m).ok && this.leg(m, c).ok) { comp[m] = id; stack.push(m); } }
+    }
+    this.main = this.groups.reduce((a, b) => (b.all.length > a.all.length ? b : a)); this.home = {};
+    for (const area of ['lobby', 'forest', 'ward']) { let best = null; for (const g of this.groups) if ((g.area[area] || []).length > (best ? best.length : 3)) best = g.area[area]; this.home[area] = best || this.main.all; }
+  }
+  // Any node of an area; `from` keeps it to places that node can actually get to.
+  random(area, from = -1) {
+    let l = this.home[area] || this.main.all;
+    if (from >= 0) { const g = this.groups[this.comp[from]], mine = g.area[area]; l = mine && mine.length > 3 ? mine : g.all; }
+    return l[(Math.random() * l.length) | 0];
+  }
+  // A*. danger(i) adds cost to nodes near things worth avoiding. Writes the route into `out`, next node first.
+  path(start, goal, out, danger, limit = 5000) {
+    out.length = 0; if (start < 0 || goal < 0) return false; if (start === goal) return true;
+    const { g, f, from, mark, heap, perch } = this, S = ++this.stamp, target = perch[goal];
+    heap.length = 0; g[start] = 0; f[start] = perch[start].distanceTo(target); from[start] = -1; mark[start] = S; heap.push(start);
+    let best = start, bestH = f[start], pops = 0;
+    while (heap.length && pops++ < limit) {
+      const cur = this._pop();
+      if (cur === goal) { best = goal; break; }
+      const near = this.adj[cur];
+      for (let k = 0; k < near.length; k++) {
+        const nx = near[k], leg = this.leg(cur, nx); if (!leg.ok) continue;
+        const cost = g[cur] + leg.time * 4.5 + 0.35 + (danger ? danger(nx) : 0);
+        if (mark[nx] === S && cost >= g[nx]) continue;
+        mark[nx] = S; g[nx] = cost; const h = perch[nx].distanceTo(target); f[nx] = cost + h; from[nx] = cur; this._push(nx);
+        if (h < bestH) { bestH = h; best = nx; }
+      }
+    }
+    for (let c = best; c !== start && c >= 0; c = from[c]) out.push(c);
+    out.reverse(); return best === goal;
+  }
+  _push(i) { const h = this.heap, f = this.f; let k = h.length; h.push(i); while (k) { const p = (k - 1) >> 1; if (f[h[p]] <= f[i]) break; h[k] = h[p]; k = p; } h[k] = i; }
+  _pop() { const h = this.heap, f = this.f, top = h[0], last = h.pop(); if (h.length) { let k = 0; for (;;) { let c = k * 2 + 1; if (c >= h.length) break; if (c + 1 < h.length && f[h[c + 1]] < f[h[c]]) c++; if (f[h[c]] >= f[last]) break; h[k] = h[c]; k = c; } h[k] = last; } return top; }
+}
+
+const makeHand = (side) => ({ side, s: side === 'left' ? -1 : 1, pos: new Vector3(), vel: new Vector3(), prev: new Vector3(), quat: new Quaternion(),
+  from: new Vector3(), plant: new Vector3(), normal: new Vector3(0, 1, 0), planted: false, strike: 0, strikeLen: 0, strikeAt: new Vector3(), cool: 0 });
+
+// Shared fields for anything that can be hit: the player uses the same shape (see modes.js).
+export function makeFighter(name, color) {
+  return { name, color, pos: new Vector3(), vel: new Vector3(), quat: new Quaternion(), infected: false, claw: { left: false, right: false },
+    dead: false, escaped: false, respawn: 0, protect: 0, score: 0, kills: 0, role: '', hitCool: new Map(), ape: null };
+}
+
+export class Bot {
+  constructor(graph, name, color, trait = {}) {
+    Object.assign(this, makeFighter(name, color));
+    this.isBot = true; this.graph = graph;
+    // Traits: skill 0..1 (aim, prediction, fumbles), nerve (how close before it runs), climber (likes height).
+    this.skill = trait.skill ?? rand(0.55, 0.95); this.nerve = trait.nerve ?? Math.random(); this.climber = trait.climber ?? Math.random();
+    this.react = 0.35 - 0.17 * this.skill; this.mem = new Map(); this.now = 0; this.hands = { left: makeHand('left'), right: makeHand('right') };
+    this.state = 'perch'; this.t = 0; this.wait = 0; this.node = -1; this.next = -1; this.route = []; this.replan = 0;
+    this.goal = { type: 'wander', key: null, point: new Vector3(), vel: new Vector3(), dist: 99, node: -1, avoid: null, area: 'lobby' };
+    this.speed = rand(0.92, 1.12); this.boost = 1;
+    this.a = new Vector3(); this.v0 = new Vector3(); this.b = new Vector3(); this.v1 = new Vector3(); this.T = 0; this.legT = 0;
+    this.yaw = 0; this.pitch = 0; this.roll = 0; this.look = null; this.lead = Math.random() < 0.5 ? -1 : 1; this.lost = 0; this.pounceCool = rand(0, 2);
+    this.pose = { head: { pos: this.pos, quat: this.quat }, left: this.hands.left, right: this.hands.right, fingers: { left: { index: 0.2, grip: 0.2, thumb: 0.2 }, right: { index: 0.2, grip: 0.2, thumb: 0.2 } } };
+    this.seed = Math.random() * 100; this.stats = { legs: 0, tumbles: 0, rescues: 0, blocked: 0 };
+  }
+  place(node) { this.node = node; this.next = -1; this.pos.copy(this.graph.perch[node]); this.vel.set(0, 0, 0); this.route.length = 0; this.state = 'perch'; this.wait = rand(0.2, 0.9); this.yaw = rand(-3, 3); this.lost = 0; this._plan(node); this._plant(node, true); }
+  setGoal(type, key = null, node = -1) { const g = this.goal; if (g.type === type && g.key === key && g.node === node) return; g.type = type; g.key = key; g.node = node; this.replan = 0; this.route.length = 0; }
+
+  // Eyes and ears. A bot knows only what it saw or heard, `react` seconds ago (180 to 350 ms), and guesses from there.
+  sense(others) {
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    for (const e of others) {
+      if (e === this) continue;
+      let m = this.mem.get(e.id);
+      if (e.dead || e.escaped) { if (m) this.mem.delete(e.id); continue; }
+      const d = this.pos.distanceTo(e.pos); if (d > 34) continue;
+      const facing = ((e.pos.x - this.pos.x) * fx + (e.pos.z - this.pos.z) * fz) / (d || 1);
+      const seen = (facing > -0.2 || d < 3) && this.graph.clear(this.pos, e.pos), loud = e.vel.length() > 2.5;
+      if (!seen && d > (loud ? 9 : 3)) continue;
+      if (!m) { m = { e, q: [], pos: new Vector3(), vel: new Vector3(), t: -99, visible: false, dist: 99 }; this.mem.set(e.id, m); }
+      const smp = m.q.length > 6 ? m.q.shift() : { p: new Vector3(), v: new Vector3(), t: 0, seen: false };
+      smp.p.copy(e.pos); smp.v.copy(e.vel); smp.t = this.now; smp.seen = seen; m.q.push(smp);
+      if (!seen) { const err = 0.4 + d * 0.12; smp.p.x += rand(-err, err); smp.p.z += rand(-err, err); smp.v.multiplyScalar(0.3); }
+    }
+    for (const [id, m] of this.mem) {
+      let s = null; for (const q of m.q) if (q.t <= this.now - this.react) s = q;
+      if (s) { const ahead = Math.min(0.7, this.now - s.t) * this.skill; m.pos.copy(s.p).addScaledVector(s.v, ahead); m.vel.copy(s.v); m.t = s.t; m.visible = s.seen && this.now - s.t < 0.6; m.dist = m.pos.distanceTo(this.pos); }
+      if (this.now - m.q[m.q.length - 1].t > 7) this.mem.delete(id);
+    }
+  }
+  knows(id) { const m = this.mem.get(id); return m && m.t > 0 ? m : null; }
+
+  // Choose where each hand will land for a node, on the actual surface.
+  _plan(node) {
+    const n = this.graph.nodes[node].n, p = this.graph.nodes[node].p, perch = this.graph.perch[node], reach = perch.distanceTo(p);
+    const fwd = _a.copy(this.next >= 0 ? perch : p).sub(this.pos); fwd.addScaledVector(n, -fwd.dot(n));
+    if (fwd.lengthSq() < 0.01) fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).addScaledVector(n, -n.dot(fwd));
+    if (fwd.lengthSq() < 1e-4) fwd.copy(UP); fwd.normalize();
+    const side = _b.crossVectors(fwd, n).normalize();
+    for (const h of [this.hands.left, this.hands.right]) {
+      // On a wall, right is right as seen facing the wall; crossVectors(fwd,n) gives that for floors, walls and ceilings alike.
+      _c.copy(side).multiplyScalar(h.s * rand(0.24, 0.32)).addScaledVector(fwd, h.s === this.lead ? 0.26 : -0.04).addScaledVector(n, -reach);
+      const l = _c.length();
+      if (this.graph.collider.sphereCast(perch, 0.045, _c, l + 0.35, _hit)) { h.plant.copy(_hit.point).addScaledVector(_hit.normal, 0.05); h.normal.copy(_hit.normal); }
+      else { h.plant.copy(p).addScaledVector(n, 0.05).addScaledVector(side, h.s * 0.08); h.normal.copy(n); }
+    }
+    this.lead = -this.lead;
+  }
+  _plant(node, quiet) {
+    for (const h of [this.hands.left, this.hands.right]) {
+      if (quiet) { h.pos.copy(h.plant); h.prev.copy(h.pos); h.vel.set(0, 0, 0); }
+      h.planted = true;
+    }
+  }
+
+  _choose() { // next node to leap to, or -1 to stay
+    const g = this.goal, gr = this.graph;
+    if (g.type === 'hold') return -1;
+    if (g.type !== 'wander' && Math.random() < (1 - this.skill) * 0.07) { this.route.length = 0; return -1; } // fluffed it
+    if (g.type === 'flee' && g.dist < 3.6 && this.jukeCool <= 0) { const j = this._juke(); if (j >= 0) return j; }
+    if (this.replan <= 0 || !this.route.length) {
+      let goal = -1, danger = null;
+      if (g.type === 'chase') { // aim for where they will be, not where they are
+        const lead = Math.min(1.3, g.dist / 6) * this.skill * (this.flank ? 1.7 : 1);
+        _e.copy(g.point).addScaledVector(g.vel, lead); if (Math.abs(g.vel.y) > 1) _e.y = g.point.y;
+        const mine = gr.comp[this.node], same = (i) => gr.comp[i] === mine;
+        goal = gr.nearest(_e, 5, false, same); if (goal < 0) goal = gr.nearest(g.point, 14, false, same); if (goal < 0) goal = gr.random(g.area, this.node);
+      } else if (g.type === 'goto') { goal = g.node; if (goal === this.node) return -1; }
+      else if (g.type === 'flee') goal = this._refuge();
+      else goal = gr.random(g.area, this.node);
+      const threat = g.type === 'flee' ? g.point : g.avoid;
+      if (threat) danger = (i) => { const d = gr.perch[i].distanceTo(threat); return d < 7 ? (7 - d) * 3 : 0; };
+      gr.path(this.node, goal, this.route, danger, 1500);
+      this.replan = g.type === 'chase' ? rand(0.35, 0.7) : g.type === 'flee' ? rand(0.9, 1.6) : 6;
+      if (!this.route.length) { // boxed in or already there: shuffle to any neighbour
+        if (g.type === 'chase' && goal === this.node && (this.stuck = (this.stuck || 0) + 1) < 5) return -1; this.stuck = 0;
+        const near = gr.adj[this.node]; for (let k = 0; k < 4; k++) { const c = near[(Math.random() * near.length) | 0]; if (c !== undefined && gr.leg(this.node, c).ok) return c; }
+        return -1;
+      }
+    }
+    const c = this.route.shift(); return c !== undefined && gr.leg(this.node, c).ok ? c : -1;
+  }
+  _refuge() { // far from the threat, out of its sight, preferably up something, not a dead end
+    const g = this.goal, gr = this.graph; let goal = -1, best = -1e9;
+    for (let k = 0; k < 16; k++) {
+      const c = gr.random(g.area, this.node), p = gr.perch[c], own = p.distanceTo(this.pos), foe = p.distanceTo(g.point); if (own > 30) continue;
+      let s = Math.min(16, foe) * 1.3 - own * 0.45 + Math.max(-2, Math.min(5, p.y - g.point.y)) * (0.4 + this.climber) - (gr.adj[c].length < 3 ? 4 : 0) + rand(0, 3) * (1.2 - this.skill);
+      if (foe < own) s -= 4; // would have to run past it
+      if (s > best - 5 && this.skill > 0.45 && !gr.clear(g.point, p)) s += 5;
+      if (s > best) { best = s; goal = c; }
+    }
+    return goal;
+  }
+  _juke() { // cut hard sideways, or straight up, when something is about to land on us
+    const g = this.goal, gr = this.graph, near = gr.adj[this.node]; let pick = -1, best = -1e9;
+    _a.subVectors(this.pos, g.point); const l = _a.length() || 1; _a.multiplyScalar(1 / l);
+    for (const c of near) {
+      if (!gr.leg(this.node, c).ok) continue; _b.subVectors(gr.perch[c], this.pos); const m = _b.length() || 1, away = _b.dot(_a) / m;
+      const s = (away < -0.2 ? -3 : 0) + (1 - Math.abs(away - 0.3)) * 2 + _b.y / m * this.climber * 1.5 + Math.min(m, 3) * 0.3 + rand(0, 1.4); if (s > best) { best = s; pick = c; }
+    }
+    this.jukeCool = rand(0.7, 1.6); this.route.length = 0; this.replan = 0; return pick;
+  }
+
+  _launch(next) { // push off: hands stay planted while the body swings from arriving to leaving
+    const leg = this.graph.leg(this.node, next); this.next = next;
+    this.legT = Math.max(0.2, leg.time / Math.min(1.4, this.speed * this.boost));
+    const B = this.graph.perch[next]; let T = this.legT;
+    if (T !== leg.time && !this.graph.arcClear(this.pos, B, T, 0.13)) T = this.legT = leg.time;
+    this.v1.set((B.x - this.pos.x) / T, (B.y - this.pos.y) / T + 0.5 * G * T, (B.z - this.pos.z) / T);
+    // Same take-off limits as a player: 6.5 m/s, or 8.5 when infected or IT (legs were planned at up to 7.6).
+    const cap = this.boost > 1 ? 8.5 : 6.5; if (this.v1.length() > cap && T < leg.time) { T = this.legT = leg.time; this.v1.set((B.x - this.pos.x) / T, (B.y - this.pos.y) / T + 0.5 * G * T, (B.z - this.pos.z) / T); }
+    this.a.copy(this.pos); this.v0.copy(this.vel);
+    const n = this.graph.nodes[this.node].n, still = this.vel.lengthSq() < 0.3;
+    this.T = still ? rand(0.2, 0.3) : rand(0.12, 0.17);
+    // Drift with the motion a little rather than stopping dead over the hands.
+    this.b.copy(this.pos).addScaledVector(_a.copy(this.v0).add(this.v1).setY(0), this.T * 0.22);
+    if (still) this.v0.copy(n).multiplyScalar(-1.2); // crouch first
+    if (!this.graph.clear(this.pos, this.b, 0.15)) this.b.copy(this.pos);
+    this.state = 'push'; this.t = 0; this.stats.legs++;
+  }
+  knock(v) {
+    this.vel.addScaledVector(v, 1); if (this.vel.length() > 9) this.vel.setLength(9);
+    this.state = 'air'; this.t = 0; this.lost = 0; this.route.length = 0; this.hands.left.planted = this.hands.right.planted = false;
+  }
+  pounce(targetPos, targetVel) {
+    const d = this.pos.distanceTo(targetPos), T = Math.max(0.22, d / 6.2), miss = (1 - this.skill) * 0.9;
+    _a.copy(targetPos).addScaledVector(targetVel, T * this.skill); _a.y += 0.05; _a.x += rand(-miss, miss); _a.z += rand(-miss, miss);
+    this.vel.set((_a.x - this.pos.x) / T, (_a.y - this.pos.y) / T + 0.5 * G * T, (_a.z - this.pos.z) / T);
+    if (this.vel.length() > 8) this.vel.setLength(8);
+    for (const h of [this.hands.left, this.hands.right]) { h.planted = false; h.from.copy(h.pos).sub(this.pos); }
+    this.state = 'air'; this.t = 0; this.lost = 0; this.route.length = 0; this.pounceCool = rand(1, 2.2);
+  }
+  strikeAt(point, speed) { // whichever arm is freer swings at a point
+    const h = this.hands.left.cool <= 0 && (this.hands.right.cool > 0 || Math.random() < 0.5) ? this.hands.left : this.hands.right;
+    if (h.cool > 0 || h.strike > 0) return false;
+    h.strikeLen = h.strike = 0.2 + 0.75 / speed; h.strikeSpeed = speed; h.strikeAt.copy(point); h.cool = rand(0.6, 1.1); h.planted = false; h.from.copy(h.pos).sub(this.pos); return true;
+  }
+
+  update(dt) {
+    if (this.dead || this.escaped) return;
+    this.t += dt; this.now += dt; this.replan -= dt; this.pounceCool -= dt; this.jukeCool = (this.jukeCool || 0) - dt; const old = this._old || (this._old = new Vector3()); old.copy(this.pos);
+    const gr = this.graph; let guard = true;
+    if (this.state === 'perch') {
+      this.wait -= dt; this.vel.multiplyScalar(Math.exp(-dt * 14)); const P = gr.perch[this.node], n = gr.nodes[this.node].n;
+      _a.copy(P).addScaledVector(n, Math.sin(this.t * 2.4 + this.seed) * 0.02).sub(this.pos).multiplyScalar(Math.min(1, dt * 9)); this.pos.add(_a);
+      if (this.wait <= 0) { const nx = this._choose(); if (nx >= 0) this._launch(nx); else this.wait = rand(0.12, 0.3); }
+    } else if (this.state === 'push') {
+      const u = Math.min(1, this.t / this.T), u2 = u * u, u3 = u2 * u, T = this.T;
+      const h0 = 2 * u3 - 3 * u2 + 1, h1 = u3 - 2 * u2 + u, h2 = -2 * u3 + 3 * u2, h3 = u3 - u2;
+      this.pos.set(0, 0, 0).addScaledVector(this.a, h0).addScaledVector(this.v0, h1 * T).addScaledVector(this.b, h2).addScaledVector(this.v1, h3 * T);
+      if (u >= 1) { // let go
+        const B = gr.perch[this.next], L = this.legT; this.a.copy(this.pos);
+        this.v1.set((B.x - this.a.x) / L, (B.y - this.a.y) / L + 0.5 * G * L, (B.z - this.a.z) / L);
+        this.state = 'flight'; this.t = 0; this._plan(this.next);
+        for (const h of [this.hands.left, this.hands.right]) { h.planted = false; h.from.copy(h.pos).sub(this.pos); }
+      }
+    } else if (this.state === 'flight') {
+      const t = Math.min(this.t, this.legT);
+      this.pos.copy(this.a).addScaledVector(this.v1, t); this.pos.y -= 0.5 * G * t * t;
+      if (this.t >= this.legT) {
+        this.vel.copy(this.v1); this.vel.y -= G * this.legT; guard = false; this.node = this.next; this.next = -1; this._plant(this.node); this.lost = 0;
+        const g = this.goal, idle = g.type === 'wander' && Math.random() < 0.16, nx = idle ? -1 : this._choose();
+        if (nx >= 0) this._launch(nx); else { this.state = 'perch'; this.t = 0; this.wait = idle ? rand(0.6, 2.4) : 0.1; }
+      }
+    } else if (this.state === 'grab') { // swing in to a hold after a tumble
+      const u = Math.min(1, this.t / this.T), u2 = u * u, u3 = u2 * u; const B = gr.perch[this.next];
+      this.pos.set(0, 0, 0).addScaledVector(this.a, 2 * u3 - 3 * u2 + 1).addScaledVector(this.v0, (u3 - 2 * u2 + u) * this.T).addScaledVector(B, -2 * u3 + 3 * u2);
+      if (u >= 1) { this.node = this.next; this.next = -1; this._plant(this.node); this.state = 'perch'; this.t = 0; this.wait = rand(0, 0.15); this.lost = 0; }
+    } else this._air(dt);
+
+    if (guard && this.state !== 'air') { // last line of defence: never cross a surface
+      _a.subVectors(this.pos, old); const l = _a.length();
+      if (l > 1e-5 && gr.collider.sphereCast(old, 0.09, _a, l, _hit)) {
+        this.pos.copy(old); this.vel.copy(_a).multiplyScalar(0.3 / dt); const into = this.vel.dot(_hit.normal); if (into < 0) this.vel.addScaledVector(_hit.normal, -into * 1.2);
+        this.stats.blocked++; this.state = 'air'; this.t = 0; for (const h of [this.hands.left, this.hands.right]) h.planted = false;
+      }
+    }
+    if (this.state !== 'air' && this.state !== 'perch' && guard) this.vel.subVectors(this.pos, old).multiplyScalar(1 / dt);
+    this._hands(dt); this._face(dt);
+  }
+
+  _air(dt) {
+    const gr = this.graph, c = gr.collider; this.vel.y -= G * dt; this.lost += dt;
+    const n = Math.max(1, Math.ceil(this.vel.length() * dt / 0.07)), h = dt / n; let touched = false;
+    for (let i = 0; i < n; i++) {
+      this.pos.addScaledVector(this.vel, h);
+      for (let k = 0; k < 4; k++) {
+        _b.copy(this.pos); _b.y -= 0.32; const d = c.penetration(_b, this.pos, 0.16, _c); if (d <= 0) break;
+        this.pos.addScaledVector(_c, d); const into = this.vel.dot(_c); if (into < 0) this.vel.addScaledVector(_c, -into * 1.15); touched = true;
+      }
+    }
+    if (touched) { const f = Math.exp(-dt * 3.5); this.vel.x *= f; this.vel.z *= f; }
+    if (this.t > (touched ? 0.18 : 0.4) && (this.scan = (this.scan || 0) - dt) <= 0) {
+      this.scan = 0.12; const node = gr.nearest(this.pos, touched ? 3.2 : 1.7);
+      if (node >= 0) {
+        this.next = node; this.a.copy(this.pos); this.v0.copy(this.vel); if (this.v0.length() > 3) this.v0.setLength(3);
+        this.T = Math.max(0.28, this.pos.distanceTo(gr.perch[node]) / 3.6); this._plan(node); this.state = 'grab'; this.t = 0; this.stats.tumbles++;
+        for (const hd of [this.hands.left, this.hands.right]) { hd.planted = false; hd.from.copy(hd.pos).sub(this.pos); }
+      }
+    }
+    if (this.lost > 6) this.needsRescue = true; // modes.js respawns it as if it had died, never a silent hop
+  }
+
+  _hands(dt) {
+    const fwd = _a.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), right = _b.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const dur = this.state === 'flight' ? this.legT : this.state === 'grab' ? this.T : 0.45, landing = this.state === 'flight' || this.state === 'grab';
+    for (const h of [this.hands.left, this.hands.right]) {
+      h.prev.copy(h.pos); h.cool -= dt;
+      if (h.strike > 0) {
+        h.strike -= dt; const swing = 0.75 / h.strikeSpeed, tl = h.strike;
+        _c.copy(this.pos).addScaledVector(right, h.s * 0.42).addScaledVector(fwd, -0.12); _c.y += 0.12; // wind-up point
+        if (tl > swing) h.pos.lerp(_c, Math.min(1, dt * 16));
+        else { _d.copy(h.strikeAt).sub(h.pos); const l = _d.length(), st = h.strikeSpeed * dt; if (l > st) h.pos.addScaledVector(_d, st / l); else h.pos.addScaledVector(_d, 1); }
+        if (h.strike <= 0) h.from.copy(h.pos).sub(this.pos);
+      } else if (h.planted && h.plant.distanceToSquared(this.pos) < 1.3) h.pos.copy(h.plant);
+      else {
+        if (h.planted) { h.planted = false; h.from.copy(h.pos).sub(this.pos); } // out of reach: peel off, never stretch
+        // From where it let go, trailing low past the hip, then out to the next hold.
+        const u = Math.min(1, this.t / dur), k = smooth(u), w = 1 - k;
+        _c.copy(this.pos).addScaledVector(right, h.s * 0.36).addScaledVector(fwd, landing ? -0.05 : 0.2); _c.y -= landing ? 0.38 : 0.12 - 0.12 * Math.sin(this.t * 11 + h.s);
+        if (landing) _d.copy(h.plant).addScaledVector(h.normal, 0.16 * w); else _d.copy(this.pos).addScaledVector(right, h.s * 0.34).addScaledVector(fwd, 0.42);
+        h.pos.copy(this.pos).add(h.from).multiplyScalar(w * w).addScaledVector(_c, 2 * w * k).addScaledVector(_d, k * k);
+      }
+      _c.subVectors(h.pos, this.pos); const l = _c.length(); if (l > 1.15) h.pos.copy(this.pos).addScaledVector(_c, 1.15 / l);
+      h.vel.subVectors(h.pos, h.prev).multiplyScalar(1 / dt); if (h.vel.lengthSq() > 144) h.vel.setLength(12);
+      this._handQuat(h, fwd, dt);
+    }
+  }
+  // Palm on the surface, fingers the way it is going.
+  _handQuat(h, fwd, dt) {
+    const back = _c.copy(h.planted || this.state === 'flight' ? h.normal : UP), f = _d.copy(fwd);
+    f.addScaledVector(back, -f.dot(back)); if (f.lengthSq() < 0.05) f.copy(UP).addScaledVector(back, -back.y); if (f.lengthSq() < 1e-4) f.set(1, 0, 0); f.normalize();
+    gripQuat(_q, h.side, f, back.multiplyScalar(-1)); h.quat.slerp(_q, Math.min(1, dt * 14));
+  }
+  _face(dt) {
+    let want = this.yaw, pitch = 0; const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (this.look) { _a.subVectors(this.look, this.pos); want = Math.atan2(-_a.x, -_a.z); pitch = Math.atan2(_a.y, Math.hypot(_a.x, _a.z)); }
+    else if (sp > 0.6) { want = Math.atan2(-this.vel.x, -this.vel.z); pitch = Math.max(-0.5, Math.min(0.6, this.vel.y * 0.09)); }
+    else if (this.node >= 0 && Math.abs(this.graph.nodes[this.node].n.y) < 0.6) { const n = this.graph.nodes[this.node].n; want = Math.atan2(n.x, n.z); }
+    else { want = this.yaw + Math.sin(this.t * 0.9 + this.seed) * 0.6 * dt; pitch = Math.sin(this.t * 0.7 + this.seed) * 0.15; }
+    let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); const step = d * Math.min(1, dt * 8);
+    this.yaw += step; this.pitch += (pitch - this.pitch) * Math.min(1, dt * 7); this.roll += (Math.max(-0.35, Math.min(0.35, step / dt * 0.05)) - this.roll) * Math.min(1, dt * 6);
+    this.quat.setFromEuler(_eu.set(this.pitch, this.yaw, this.roll));
+  }
+}
+
+// The Choirmaw walks the same graph. Its position is the point under its feet; climbNormal is the surface there.
+export class Hunter {
+  constructor(graph) {
+    this.graph = graph; this.pos = new Vector3(); this.feet = new Vector3(); this.vel = new Vector3(); this.normal = new Vector3(0, 1, 0); this.yaw = 0;
+    this.state = 'idle'; this.stateT = 0; this.route = []; this.node = -1; this.next = -1; this.u = 0; this.T = 1; this.replan = 0; this.target = null; this.goalNode = -1;
+    this.seen = 0; this.stagger = 0; this.screamCool = 0; this.killCool = 0; this.active = false; this.p0 = new Vector3(); this.arc = 0; this.leapNext = false; this.mouth = 0;
+    this.info = { pos: this.feet, vel: this.vel, yaw: 0, state: 'idle', climbNormal: null };
+    this.eye = new Vector3(); this.stats = { legs: 0, blocked: 0 };
+  }
+  place(node) { this.node = node; this.next = -1; this.route.length = 0; this.pos.copy(this.graph.perch[node]); this.normal.copy(this.graph.nodes[node].n); this.vel.set(0, 0, 0); this._set('idle'); this.target = null; this.seen = 0; this._feet(1); }
+  _set(s) { if (this.state !== s) { this.state = s; this.stateT = 0; } }
+  _feet() { _a.copy(this.normal).multiplyScalar(-1); if (this.graph.collider.rayCast(this.pos, _a, 1.4, _hit)) this.feet.copy(_hit.point); else this.feet.copy(this.pos).addScaledVector(this.normal, -0.5); this.eye.copy(this.feet).addScaledVector(this.normal, 1.7); }
+  sees(e, range = 22) {
+    const d = this.pos.distanceTo(e.pos); if (d > range) return false;
+    _b.copy(this.pos); if (this.normal.y > 0.6) _b.y += 0.5;
+    return this.graph.clear(_b, e.pos);
+  }
+  // prey: list of living survivors. hooks: scream(), attack(entity)
+  update(dt, prey, interest, hooks) {
+    this.stateT += dt; this.replan -= dt; this.screamCool -= dt; this.killCool -= dt; this.seen -= dt;
+    if ((this.lookT = (this.lookT || 0) - dt) <= 0 && this.killCool <= 2.4) {
+      this.lookT = 0.2; let best = null, bd = 1e9;
+      for (const e of prey) { const d = this.pos.distanceTo(e.pos) * (e === this.target ? 0.7 : 1); if (d < bd && (this.sees(e) || d < 3)) { bd = d; best = e; } }
+      if (best) { if (!this.target && this.screamCool <= 0) { this._set('scream'); this.screamCool = 14; hooks.scream(); } if (best !== this.target) this.replan = 0; this.target = best; this.seen = 4; }
+      else if (!this.target && this.killCool <= 0) { // hears anything crashing about; soft hands go unnoticed
+        for (const e of prey) if (e.vel.length() > 3.6 && this.pos.distanceTo(e.pos) < 13) { const n = this.graph.nearest(e.pos, 5, false); if (n >= 0 && n !== this.heard) { this.heard = n; this.replan = 0; this.route.length = 0; } break; }
+      } else if (this.target && (this.seen <= 0 || !prey.includes(this.target))) { this.target = null; this.replan = 0; this.route.length = 0; }
+    }
+    let speed = 0;
+    if (this.stagger > 0) { this.stagger -= dt; this._set('scream'); }
+    else if (this.state === 'scream') { if (this.stateT > 1) this._set(this.target ? 'chase' : 'stalk'); }
+    else if (this.state === 'attack') { if (this.stateT > 0.42 && !this.struck) { this.struck = true; const t = this.target; if (t && !t.dead && this.pos.distanceTo(t.pos) < 1.9) hooks.attack(t); } if (this.stateT > 0.9) { const fed = this.target && this.target.dead; this._set(fed ? 'idle' : 'stalk'); this.killCool = fed ? 5 : 1.6; if (fed) { this.target = null; this.seen = 0; } } }
+    else if (this.state === 'idle' && this.killCool > 2) { /* eating */ }
+    else {
+      const t = this.target; this._set(t ? 'chase' : 'stalk'); speed = t ? 4.5 : 2.4; if (this.killCool > 0) speed *= 0.35;
+      if (t && this.killCool <= 0 && this.pos.distanceTo(t.pos) < 1.55 && this.graph.clear(this.pos, t.pos)) { this._set('attack'); this.struck = false; speed = 0; }
+    }
+    const old = this._old || (this._old = new Vector3()); old.copy(this.pos);
+    if (this.next < 0 && speed > 0) {
+      if (this.replan <= 0 || !this.route.length) {
+        const mine = this.graph.comp[this.node]; let goal = this.target ? this.graph.nearest(this.target.pos, 8, false, (i) => this.graph.comp[i] === mine) : this.heard >= 0 ? this.heard : interest(); this.heard = -1; if (goal < 0 || this.graph.comp[goal] !== mine) goal = this.graph.random('ward', this.node);
+        this.graph.path(this.node, goal, this.route); this.replan = this.target ? 0.6 : 4;
+      }
+      const nx = this.route.shift();
+      if (nx !== undefined) { this.next = nx; this.u = 0; this.p0.copy(this.pos); this.leg = this.graph.leg(this.node, nx); this.stats.legs++;
+        const A = this.p0, B = this.graph.perch[nx]; this.straight = this.graph.clear(A, B, 0.14); this.len = Math.max(0.05, A.distanceTo(B)); }
+    }
+    if (this.next >= 0) {
+      const B = this.graph.perch[this.next], n0 = this.graph.nodes[this.node].n, n1 = this.graph.nodes[this.next].n;
+      if (this.straight) { this.u = Math.min(1, this.u + speed * dt / this.len); this.pos.lerpVectors(this.p0, B, this.u); }
+      else { const T = this.leg.time; this.u = Math.min(1, this.u + dt / T); const t = this.u * T, r = B; // leap: finish it whatever happens
+        this.pos.set(this.p0.x + (r.x - this.p0.x) * this.u, this.p0.y + ((r.y - this.p0.y) / T + 0.5 * G * T) * t - 0.5 * G * t * t, this.p0.z + (r.z - this.p0.z) * this.u); }
+      this.normal.lerpVectors(n0, n1, smooth(this.u)); if (this.normal.lengthSq() < 0.01) this.normal.copy(n1); this.normal.normalize();
+      if (this.u >= 1) { this.node = this.next; this.next = -1; }
+    } else if (this.target && this.state === 'chase' && this.graph.nearest(this.target.pos, 5, false) === this.node) { // close the last gap off the graph
+      _a.subVectors(this.target.pos, this.pos); _a.addScaledVector(this.normal, -_a.dot(this.normal)); const l = _a.length();
+      if (l > 0.6) { _b.copy(this.pos).addScaledVector(_a, speed * dt / l); if (this.graph.clear(this.pos, _b, 0.14) && _b.distanceTo(this.graph.perch[this.node]) < 1.6) this.pos.copy(_b); }
+    }
+    _a.subVectors(this.pos, old).multiplyScalar(1 / dt); this.vel.lerp(_a, Math.min(1, dt * 12)); this._feet();
+    let face = null; if (this.target && this.pos.distanceTo(this.target.pos) < 5) face = _a.subVectors(this.target.pos, this.pos); else if (this.vel.lengthSq() > 0.3) face = _a.copy(this.vel);
+    if (face && Math.hypot(face.x, face.z) > 0.2) { let d = Math.atan2(-face.x, -face.z) - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * 6); }
+    const open = this.state === 'scream' ? 1 : this.state === 'attack' ? 0.9 : this.state === 'chase' ? 0.35 + 0.15 * Math.sin(this.stateT * 7) : 0.05; this.mouth += (open - this.mouth) * Math.min(1, dt * 7);
+    const i = this.info; i.yaw = this.yaw; i.state = this.state; i.climbNormal = this.normal.y < 0.75 ? this.normal : null;
+  }
+}

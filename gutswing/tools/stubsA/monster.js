@@ -1,0 +1,1 @@
+import * as THREE from 'three'; export async function loadMonster(){} export function createMonster(){const group=new THREE.Group(),m=new THREE.Mesh(new THREE.CapsuleGeometry(.3,1.6),new THREE.MeshLambertMaterial({color:0xddccbb}));group.add(m);return{group,update(dt,i){m.position.copy(i.pos);m.position.y+=1},setMouth(){},dispose(){}}}
