@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Chess clock</title>
-<meta name="claude:search" content="A chess clock for a phone laid on its side, drawn like a real digital tournament clock with a rocker switch on top and two LCD screens. Pick a bullet, blitz, rapid or custom time control, press start, and White's time runs until a player taps their side of the switch. Has increment, pause, reset, move counts and sound. Also known as a chess timer or game clock.">
+<meta name="claude:search" content="A chess clock for a phone laid on its side, drawn like a real digital tournament clock with a rocker switch on top and two LCD screens. Pick a bullet, blitz, rapid or custom time control, press start, and White's time runs until a player taps their side of the switch. Either player can offer a draw for the other to accept or decline. Has increment, pause, reset, move counts and sound. Also known as a chess timer or game clock.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -51,19 +51,27 @@ button{cursor:pointer;touch-action:manipulation}
 .lcd svg{width:100%;height:100%;display:block}
 .sg{opacity:.055}.sg.y{opacity:1}
 .flag .lcd svg{animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:.25}}
-.led{position:absolute;top:76.5%;width:calc(var(--u)*1.8);height:calc(var(--u)*1.8);border-radius:50%;background:#4a1512;box-shadow:inset 0 0 0 1px #0008}
-.led.L{left:5%}.led.R{right:5%}
+.led{position:absolute;top:2.2%;width:calc(var(--u)*1.5);height:calc(var(--u)*1.5);border-radius:50%;background:#4a1512;box-shadow:inset 0 0 0 1px #0008}
+.led.L{left:24.5%}.led.R{right:24.5%}
 .led.on{background:#ff4a3a;box-shadow:0 0 calc(var(--u)*1.6) #ff4a3a,inset 0 0 calc(var(--u)*.5) #fff}
-.keys{position:absolute;left:12%;right:12%;bottom:3%;height:23%;display:flex;justify-content:center;gap:calc(var(--u)*3)}
-.keys button{flex:0 1 calc(var(--u)*14);min-height:0;border:0;background:none;padding:0;color:#f0f0f0;font-weight:600;font-size:max(11px,calc(var(--u)*1.8));line-height:1.2;white-space:nowrap;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.5);z-index:4}
-.keys span{width:calc(var(--u)*9.5);height:calc(var(--u)*4.6);border-radius:99px;display:grid;place-items:center;background:linear-gradient(#8d9098,#5e6168);box-shadow:0 calc(var(--u)*.5) 0 #111,inset 0 1px 0 #c2c5cb}
+.keys,.dr{position:absolute;left:18%;right:18%;bottom:3%;height:23%;display:flex;justify-content:center;gap:calc(var(--u)*2)}
+.dr.L{left:2.6%;right:auto}.dr.R{left:auto;right:2.6%}
+:is(.keys,.dr) button{flex:0 0 calc(var(--u)*12.5);min-height:0;border:0;background:none;padding:0;color:#f0f0f0;font-weight:600;font-size:max(11px,calc(var(--u)*1.8));line-height:1.2;white-space:nowrap;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.5);z-index:4}
+:is(.keys,.dr) span{width:calc(var(--u)*9.5);height:calc(var(--u)*4.6);border-radius:99px;display:grid;place-items:center;background:linear-gradient(#8d9098,#5e6168);box-shadow:0 calc(var(--u)*.5) 0 #111,inset 0 1px 0 #c2c5cb}
 .keys .go span{background:linear-gradient(#ee5247,#b3231c);box-shadow:0 calc(var(--u)*.5) 0 #3d0906,inset 0 1px 0 #ffa79f}
-.keys button:active span{transform:translateY(calc(var(--u)*.4));box-shadow:none}
-.keys button:disabled{opacity:.38;cursor:default}
+:is(.keys,.dr) button:active span{transform:translateY(calc(var(--u)*.4));box-shadow:none}
+:is(.keys,.dr) button:disabled{opacity:.38;cursor:default}
+.dr span{font-size:calc(var(--u)*3.4);font-weight:700;line-height:1;color:#241208;background:linear-gradient(#fbf5e8,#c9bb9d)}
+.ask{position:relative;z-index:4;margin:0 calc(var(--u)*-.7);padding:calc(var(--u)*.8);border-radius:calc(var(--u)*.8);background:#15190f;color:#fff;text-align:center;font-weight:700;font-size:calc(var(--u)*2.7);line-height:1.2}
+.ask[hidden]{display:none}.asking p:last-of-type{display:none}
+.ask div{display:flex;gap:calc(var(--u)*1);margin-top:calc(var(--u)*.7)}
+.ask button{flex:1;border:0;border-radius:calc(var(--u)*.8);min-height:calc(var(--u)*5.6);padding:0;color:#fff;font-weight:700;font-size:calc(var(--u)*2.6)}
+.yes{background:#1f7a3d}.no{background:#b3231c}
+.over .ask div{display:none}.over .ask{font-size:calc(var(--u)*4.2);padding:calc(var(--u)*1.2)}
 .keys svg{width:calc(var(--u)*2.8);height:calc(var(--u)*2.8);fill:#fff}
 .hit{position:absolute;top:0;height:77%;width:50%;border:0;background:none;padding:0;z-index:3;touch-action:none}
 .hit.L{left:0}.hit.R{right:0}
-body:not(.play) :is(.hit,.keys){pointer-events:none}
+body:not(.play) :is(.hit,.keys,.dr){pointer-events:none}
 body.play{overflow:hidden;touch-action:none;overscroll-behavior:none}
 .play #app{max-width:none;padding:0}.play #set{display:none}
 .play #clock{position:fixed;left:0;top:0;width:100vw;height:100vh;width:100dvw;height:100dvh;aspect-ratio:auto}
@@ -74,9 +82,10 @@ body.play{overflow:hidden;touch-action:none;overscroll-behavior:none}
 <section id="clock" aria-label="Chess clock"><div class="in">
  <div class="shade"></div><div class="lever" id="lever"><b></b><i></i><i></i></div><div class="hump"></div>
  <div class="case">
-  <div class="bez L" id="bL"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p></div></div>
-  <div class="bez R" id="bR"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p></div></div>
+  <div class="bez L" id="bL"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div></div>
+  <div class="bez R" id="bR"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div></div>
   <div class="led L" id="lL"></div><div class="led R" id="lR"></div>
+  <div class="dr L"><button id="dL"><span>½</span>Draw offer</button></div><div class="dr R"><button id="dR"><span>½</span>Draw offer</button></div>
   <div class="keys">
    <button id="kTimes"><span><svg viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 6h18v3H3zm0 6h18v3H3z"/></svg></span>Times</button>
    <button id="kPlay" class="go"><span><svg viewBox="0 0 24 24"><path id="pIcon" d=""/></svg></span><em id="pText" style="font-style:normal">Pause</em></button>
@@ -122,8 +131,9 @@ const $=i=>document.getElementById(i),KEY='chess-clock-1';
 const T=[[[60,0,'1 min'],[60,1,'1 | 1'],[120,1,'2 | 1'],[30,0,'30 sec'],[20,1,'20 sec | 1']],
  [[180,0,'3 min'],[180,2,'3 | 2'],[300,0,'5 min'],[300,2,'5 | 2'],[300,5,'5 | 5']],
  [[600,0,'10 min'],[600,5,'10 | 5'],[900,10,'15 | 10'],[1200,0,'20 min'],[1800,0,'30 min'],[3600,0,'60 min']]];
-// mode: set, ready, run, pause, flag. rem in ms per colour. turn: whose clock runs.
-let S={sec:600,inc:0,label:'10 min',custom:false,whiteLeft:true,sound:true,mode:'set',rem:{w:6e5,b:6e5},turn:'w',moves:{w:0,b:0}},t0=0,beeped={},raf=0,ac,lock;
+// offer: colour that offered a draw. said: colour whose offer was declined. last: move count at each colour's last offer.
+// mode: set, ready, run, pause, flag, draw. rem in ms per colour. turn: whose clock runs.
+let S={sec:600,inc:0,label:'10 min',custom:false,whiteLeft:true,sound:true,mode:'set',rem:{w:6e5,b:6e5},turn:'w',moves:{w:0,b:0},offer:null,said:null,last:{w:-1,b:-1}},t0=0,beeped={},askAt=0,raf=0,ac,lock;
 
 // seven-segment digits
 const H=y=>`7,${y} 13,${y-6} 47,${y-6} 53,${y} 47,${y+6} 13,${y+6}`,V=(x,y)=>`${x},${y} ${x+6},${y+6} ${x+6},${y+40} ${x},${y+46} ${x-6},${y+40} ${x-6},${y+6}`;
@@ -156,7 +166,12 @@ function draw(){
   q('.mv').textContent=S.moves[c]?'Moves '+S.moves[c]:'';
   q('.tc').textContent=S.label;
   q('.st').textContent=!mine?'':S.mode==='flag'?'Out of time':S.mode==='pause'?'Paused':'';
-  b.classList.toggle('on',mine&&S.mode!=='flag');b.classList.toggle('flag',mine&&S.mode==='flag');
+  if(S.mode==='run'||S.mode==='pause'){if(S.offer===c)q('.st').textContent='Draw offered';else if(S.said===c)q('.st').textContent='Draw declined'}
+  const over=S.mode==='draw',asked=!over&&S.offer===other(c);
+  q('.ask').hidden=!(over||asked);q('.lcd').classList.toggle('asking',over||asked);b.classList.toggle('over',over);
+  q('.ask b').textContent=over?"It's a draw":'Do you accept the draw?';
+  $('d'+k).disabled=play&&!canOffer(c);$('d'+k).tabIndex=play?0:-1;
+  b.classList.toggle('on',mine&&S.mode!=='flag'&&S.mode!=='draw');b.classList.toggle('flag',mine&&S.mode==='flag');
   $('l'+k).classList.toggle('on',mine&&run);
   $('h'+k).setAttribute('aria-label',name+"'s switch");$('h'+k).tabIndex=play?0:-1;
  }
@@ -164,7 +179,7 @@ function draw(){
  $('lever').className='lever '+(side(S.turn)==='L'?'r':'l');
  $('pIcon').setAttribute('d',run?'M5 3h5v18H5zm9 0h5v18h-5z':'M6 3l15 9-15 9z');
  $('pText').textContent=run?'Pause':S.mode==='pause'?'Resume':'Start';
- $('kPlay').disabled=S.mode==='flag';$('kTimes').disabled=$('kReset').disabled=run;
+ $('kPlay').disabled=S.mode==='flag'||S.mode==='draw';$('kTimes').disabled=$('kReset').disabled=run;
  $('sText').textContent=S.sound?'Sound on':'Sound off';$('wave').style.display=S.sound?'':'none';
  document.querySelectorAll('.keys button').forEach(b=>b.tabIndex=play?0:-1);
  document.querySelectorAll('[data-t]').forEach(b=>{const t=T[b.dataset.g][b.dataset.t];b.setAttribute('aria-pressed',!S.custom&&t[0]===S.sec&&t[1]===S.inc)});
@@ -183,18 +198,27 @@ async function awake(){try{if(!lock||lock.released)lock=await navigator.wakeLock
 
 function tick(){cancelAnimationFrame(raf);if(S.mode!=='run')return;
  const c=S.turn,l=left(c);
- if(l<=0){S.rem[c]=0;S.mode='flag';for(let i=0;i<3;i++)tone(1500,.16,.18,'square',i*.24);buzz([200,100,200,100,400]);draw();save();return}
+ if(l<=0){S.rem[c]=0;S.mode='flag';S.offer=null;for(let i=0;i<3;i++)tone(1500,.16,.18,'square',i*.24);buzz([200,100,200,100,400]);draw();save();return}
  if(l<=10000&&!beeped[c]&&S.sec>10){beeped[c]=1;tone(1900,.09,.12);tone(1900,.09,.12,'square',.14)}
  times();raf=requestAnimationFrame(tick)}
 function go(){audio();awake();t0=Date.now();S.mode='run';draw();tick();save()}
 function pause(){S.rem[S.turn]=left(S.turn);S.mode='pause';draw();save()}
-function reset(mode){S.rem={w:S.sec*1000,b:S.sec*1000};S.moves={w:0,b:0};S.turn='w';beeped={};S.mode=mode;draw();save()}
+function reset(mode){S.rem={w:S.sec*1000,b:S.sec*1000};S.moves={w:0,b:0};S.turn='w';S.offer=S.said=null;S.last={w:-1,b:-1};beeped={};S.mode=mode;draw();save()}
 function press(k){const c=col(k);
  if(S.mode==='ready'){go();clunk();return}
  if(S.mode!=='run'||c!==S.turn)return;
  const l=left(c);if(l<=0){tick();return}
  S.rem[c]=l+S.inc*1000;if(S.rem[c]>10000)beeped[c]=0;
+ S.said=null;if(S.offer===other(c)){S.said=S.offer;S.offer=null} // playing on declines the offer
  S.moves[c]++;S.turn=other(c);t0=Date.now();audio();clunk();buzz(18);draw();save()}
+
+// draw offers: one per move, and the clock keeps running while the other player decides
+function canOffer(c){return(S.mode==='run'||S.mode==='pause')&&!S.offer&&S.last[c]!==S.moves[c]}
+function offer(c){if(!canOffer(c))return;S.offer=c;S.said=null;S.last[c]=S.moves[c];askAt=Date.now();audio();tone(660,.14,.16,'sine');tone(880,.22,.16,'sine',.13);buzz([40,60,40]);draw();save()}
+function answer(c,yes){if(S.offer!==other(c)||Date.now()-askAt<400)return; // ignores a tap already on its way
+ if(yes){if(S.mode==='run'){const l=left(S.turn);if(l<=0){tick();return}S.rem[S.turn]=l}S.mode='draw';S.offer=S.said=null;tone(523,.18,.16,'sine');tone(659,.18,.16,'sine',.15);tone(784,.35,.16,'sine',.3)}
+ else{S.said=S.offer;S.offer=null;tone(300,.2,.16,'sine')}
+ draw();save()}
 
 // setup
 T.forEach((g,i)=>{$('g'+i).innerHTML=g.map((t,j)=>`<button data-g="${i}" data-t="${j}">${t[2]}</button>`).join('');
@@ -209,11 +233,12 @@ $('start').onclick=()=>{
 
 // clock controls
 for(const k of['L','R']){$('h'+k).onpointerdown=e=>{e.preventDefault();press(k)};$('h'+k).onclick=e=>{if(e.detail===0)press(k)}}
+for(const k of['L','R']){$('d'+k).onclick=()=>offer(col(k));$('b'+k).querySelector('.yes').onclick=()=>answer(col(k),true);$('b'+k).querySelector('.no').onclick=()=>answer(col(k),false)}
 $('kPlay').onclick=()=>S.mode==='run'?pause():go();
 $('kReset').onclick=()=>reset('ready');
 $('kTimes').onclick=()=>{try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(e){}reset('set');scrollTo(0,0)};
 $('kSound').onclick=()=>{S.sound=!S.sound;audio();draw();clunk();save()};
-addEventListener('keydown',e=>{if(S.mode==='set'||e.repeat||e.target.closest('button'))return;if(e.code==='Space'){e.preventDefault();press(side(S.mode==='ready'?'b':S.turn))}else if(e.key==='p'&&S.mode!=='flag')$('kPlay').click()});
+addEventListener('keydown',e=>{if(S.mode==='set'||e.repeat||e.target.closest('button'))return;if(e.code==='Space'){e.preventDefault();press(side(S.mode==='ready'?'b':S.turn))}else if(e.key==='p'&&!$('kPlay').disabled)$('kPlay').click()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else if(S.mode==='run'){awake();tick()}});
 
 const start=d=>{let o=d&&d.rem?d:null;if(!o)try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}
