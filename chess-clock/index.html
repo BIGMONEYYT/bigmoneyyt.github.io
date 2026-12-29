@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chess clock</title>
+<meta name="claude:search" content="A chess clock for a phone laid on its side, drawn like a real digital tournament clock with a rocker switch on top and two LCD screens. Pick a bullet, blitz, rapid or custom time control, press start, and White's time runs until a player taps their side of the switch. Has increment, pause, reset, move counts and sound. Also known as a chess timer or game clock.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Chess Clock">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#3b2015">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--wood:#3b2015;--ink:#f8efe6;--chip:#5b3625;--ivory:#f1e9d8;--red:#cf2f27}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color:var(--ink);font:500 16px/1.4 Barlow,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;
+ background:repeating-linear-gradient(91deg,#0000 0 13px,#0002 14px 15px,#0000 16px 37px,#ffffff08 38px 40px),repeating-linear-gradient(89.4deg,#0000 0 71px,#0002 74px 77px,#0000 80px 130px),linear-gradient(160deg,#5a3422,var(--wood) 55%,#29150d);background-attachment:fixed;background-color:var(--wood)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #ffd9a0;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{max-width:1100px;margin:auto;padding:14px 16px 0}
+#clock{container-type:size;width:100%;aspect-ratio:2/1;position:relative;user-select:none;-webkit-user-select:none}
+.in{--u:min(1cqw,2.1cqh);position:absolute;inset:0}
+.shade{position:absolute;left:2%;right:2%;bottom:0;height:12%;background:#0009;border-radius:50%;filter:blur(8px)}
+.lever{position:absolute;left:6%;right:6%;top:7%;height:22%;transform-origin:50% 70%;transition:transform .09s cubic-bezier(.3,1.5,.6,1)}
+.lever.l{transform:rotate(-2.6deg)}.lever.r{transform:rotate(2.6deg)}
+.lever i{position:absolute;top:0;bottom:0;width:47%;border-radius:calc(var(--u)*2.4) calc(var(--u)*2.4) 0 0;
+ background:linear-gradient(#fff,#efe6d3 18%,#d8ccb4 34%,#b7a98d 70%,#8d8067);box-shadow:inset 0 calc(var(--u)*.35) 0 #fff,inset 0 0 0 calc(var(--u)*.12) #7b6e55}
+.lever i:first-child{left:0}.lever i:nth-child(2){right:0}
+.lever b{position:absolute;left:44%;right:44%;top:26%;bottom:0;background:linear-gradient(#c7bba2,#8d8067)}
+.case{position:absolute;left:1.5%;right:1.5%;top:21%;bottom:3%;border-radius:calc(var(--u)*3.2) calc(var(--u)*3.2) calc(var(--u)*4) calc(var(--u)*4);
+ background:linear-gradient(#5a5d63,#3a3c41 5%,#2b2d31 60%,#1d1e21 94%,#101113);box-shadow:inset 0 calc(var(--u)*.3) 0 #8b8f97,inset 0 0 0 calc(var(--u)*.15) #0b0b0c,0 calc(var(--u)*1) calc(var(--u)*1.6) #0008}
+.hump{position:absolute;left:45%;right:45%;top:13%;height:14%;border-radius:calc(var(--u)*1.6) calc(var(--u)*1.6) 0 0;background:linear-gradient(#6a6d74,#46494f 40%,#3a3c41);box-shadow:inset 0 calc(var(--u)*.3) 0 #9a9ea6}
+.bez{position:absolute;top:8%;height:63%;width:45.6%;padding:calc(var(--u)*1.1);border-radius:calc(var(--u)*1.6);background:#0c0c0e;box-shadow:inset 0 calc(var(--u)*.4) calc(var(--u)*.6) #000,0 1px 0 #6b6e75}
+.bez.L{left:2.6%}.bez.R{right:2.6%}
+.lcd{position:relative;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:calc(var(--u)*.8) calc(var(--u)*1.5);border-radius:calc(var(--u)*.7);color:#151a12;
+ background:linear-gradient(165deg,#aab39c,#98a28a);box-shadow:inset 0 calc(var(--u)*.6) calc(var(--u)*1.1) #0007;transition:background .15s}
+.on .lcd{background:linear-gradient(165deg,#d3e0bd,#bccba4)}
+.lcd::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(115deg,#ffffff1c 0 26%,#fff0 26.3%);pointer-events:none}
+.lcd p{margin:0;display:flex;justify-content:space-between;font-weight:700;font-size:calc(var(--u)*2.7);line-height:1.15;white-space:nowrap}
+.lcd svg{width:100%;height:100%;display:block}
+.sg{opacity:.055}.sg.y{opacity:1}
+.flag .lcd svg{animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:.25}}
+.led{position:absolute;top:76.5%;width:calc(var(--u)*1.8);height:calc(var(--u)*1.8);border-radius:50%;background:#4a1512;box-shadow:inset 0 0 0 1px #0008}
+.led.L{left:5%}.led.R{right:5%}
+.led.on{background:#ff4a3a;box-shadow:0 0 calc(var(--u)*1.6) #ff4a3a,inset 0 0 calc(var(--u)*.5) #fff}
+.keys{position:absolute;left:12%;right:12%;bottom:3%;height:23%;display:flex;justify-content:center;gap:calc(var(--u)*3)}
+.keys button{flex:0 1 calc(var(--u)*14);min-height:0;border:0;background:none;padding:0;color:#f0f0f0;font-weight:600;font-size:max(11px,calc(var(--u)*1.8));line-height:1.2;white-space:nowrap;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.5);z-index:4}
+.keys span{width:calc(var(--u)*9.5);height:calc(var(--u)*4.6);border-radius:99px;display:grid;place-items:center;background:linear-gradient(#8d9098,#5e6168);box-shadow:0 calc(var(--u)*.5) 0 #111,inset 0 1px 0 #c2c5cb}
+.keys .go span{background:linear-gradient(#ee5247,#b3231c);box-shadow:0 calc(var(--u)*.5) 0 #3d0906,inset 0 1px 0 #ffa79f}
+.keys button:active span{transform:translateY(calc(var(--u)*.4));box-shadow:none}
+.keys button:disabled{opacity:.38;cursor:default}
+.keys svg{width:calc(var(--u)*2.8);height:calc(var(--u)*2.8);fill:#fff}
+.hit{position:absolute;top:0;height:77%;width:50%;border:0;background:none;padding:0;z-index:3;touch-action:none}
+.hit.L{left:0}.hit.R{right:0}
+body:not(.play) :is(.hit,.keys){pointer-events:none}
+body.play{overflow:hidden;touch-action:none;overscroll-behavior:none}
+.play #app{max-width:none;padding:0}.play #set{display:none}
+.play #clock{position:fixed;left:0;top:0;width:100vw;height:100vh;width:100dvw;height:100dvh;aspect-ratio:auto}
+.play .in{inset:6px 8px}
+@media(orientation:portrait){.play #clock{width:100vh;height:100vw;width:100dvh;height:100dvw;transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}}
+</style>
+<main id="app">
+<section id="clock" aria-label="Chess clock"><div class="in">
+ <div class="shade"></div><div class="lever" id="lever"><b></b><i></i><i></i></div><div class="hump"></div>
+ <div class="case">
+  <div class="bez L" id="bL"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p></div></div>
+  <div class="bez R" id="bR"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p></div></div>
+  <div class="led L" id="lL"></div><div class="led R" id="lR"></div>
+  <div class="keys">
+   <button id="kTimes"><span><svg viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 6h18v3H3zm0 6h18v3H3z"/></svg></span>Times</button>
+   <button id="kPlay" class="go"><span><svg viewBox="0 0 24 24"><path id="pIcon" d=""/></svg></span><em id="pText" style="font-style:normal">Pause</em></button>
+   <button id="kReset"><span><svg viewBox="0 0 24 24"><path d="M12 4V0L6 6l6 6V7.5A5.5 5.5 0 1 1 6.5 13H3a9 9 0 1 0 9-9z"/></svg></span>Reset</button>
+   <button id="kSound"><span><svg viewBox="0 0 24 24"><path d="M3 8v8h5l6 5V3L8 8z"/><path id="wave" d="M16.5 8v8a5 5 0 0 0 0-8zm0-4.500v2.200a7 7 0 0 1 0 12.600v2.200a9 9 0 0 0 0-17z"/></svg></span><em id="sText" style="font-style:normal">Sound on</em></button>
+  </div>
+ </div>
+ <button class="hit L" id="hL"></button><button class="hit R" id="hR"></button>
+</div></section>
+<style>
+#set h1{font-size:32px;line-height:1.05;margin:16px 0 2px}
+#set h2{font-size:17px;margin:16px 0 8px}
+.g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.g button{min-height:50px;border:0;border-radius:10px;background:var(--chip);font-weight:600;font-size:18px;box-shadow:inset 0 1px 0 #ffffff24,0 2px 0 #1d0e08}
+.g button[aria-pressed=true]{background:var(--ivory);color:#241208}
+#cust{display:grid;gap:4px;padding-top:12px}#cust[hidden]{display:none}
+#cust label{display:flex;justify-content:space-between}
+#cust input{width:100%;height:44px;accent-color:var(--red);margin:0}
+.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bar{position:sticky;bottom:0;margin:16px -16px 0;padding:12px 16px 16px;background:linear-gradient(#2b160e00,#2b160e 30%);z-index:5}
+#start{width:100%;min-height:58px;border:0;border-radius:12px;background:var(--red);color:#fff;font-size:22px;font-weight:700;box-shadow:inset 0 1px 0 #ff9b93,0 3px 0 #5e100b}
+#start:active{transform:translateY(2px)}
+@media(min-width:620px){body:not(.play) #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}body:not(.play) #clock{position:sticky;top:20px}#set h1{margin-top:4px}}
+</style>
+<section id="set">
+ <h1>Pick your time</h1>
+ <h2>Bullet</h2><div class="g" id="g0"></div>
+ <h2>Blitz</h2><div class="g" id="g1"></div>
+ <h2>Rapid</h2><div class="g" id="g2"></div>
+ <h2>Your own</h2><div class="g" style="grid-template-columns:1fr"><button id="bCust">Custom time</button></div>
+ <div id="cust" hidden>
+  <label for="cMin">Minutes each <b id="oMin"></b></label><input type="range" id="cMin" min="1" max="90" value="10">
+  <label for="cInc">Seconds added per move <b id="oInc"></b></label><input type="range" id="cInc" min="0" max="60" value="0">
+ </div>
+ <h2>White sits on the</h2><div class="g two"><button id="wL">Left</button><button id="wR">Right</button></div>
+ <div class="bar"><button id="start">Start</button></div>
+</section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),KEY='chess-clock-1';
+// [seconds, increment, label]
+const T=[[[60,0,'1 min'],[60,1,'1 | 1'],[120,1,'2 | 1'],[30,0,'30 sec'],[20,1,'20 sec | 1']],
+ [[180,0,'3 min'],[180,2,'3 | 2'],[300,0,'5 min'],[300,2,'5 | 2'],[300,5,'5 | 5']],
+ [[600,0,'10 min'],[600,5,'10 | 5'],[900,10,'15 | 10'],[1200,0,'20 min'],[1800,0,'30 min'],[3600,0,'60 min']]];
+// mode: set, ready, run, pause, flag. rem in ms per colour. turn: whose clock runs.
+let S={sec:600,inc:0,label:'10 min',custom:false,whiteLeft:true,sound:true,mode:'set',rem:{w:6e5,b:6e5},turn:'w',moves:{w:0,b:0}},t0=0,beeped={},raf=0,ac,lock;
+
+// seven-segment digits
+const H=y=>`7,${y} 13,${y-6} 47,${y-6} 53,${y} 47,${y+6} 13,${y+6}`,V=(x,y)=>`${x},${y} ${x+6},${y+6} ${x+6},${y+40} ${x},${y+46} ${x-6},${y+40} ${x-6},${y+6}`;
+const SEG=[H(6),V(54,7),V(54,55),H(102),V(6,55),V(6,7),H(54)],MAP={0:'012345',1:'12',2:'01346',3:'01236',4:'1256',5:'02356',6:'023456',7:'012',8:'0123456',9:'012356',' ':''};
+const svgs={L:document.querySelector('#bL svg'),R:document.querySelector('#bR svg')},parts={},shown={};
+for(const k in svgs){
+ svgs[k].innerHTML='<g transform="translate(11,0) skewX(-5)" fill="#10150d">'+[0,72,166,238].map(x=>`<g class="d" transform="translate(${x},0)">${SEG.map(p=>`<polygon class="sg" points="${p}"/>`).join('')}</g>`).join('')+'<g class="sg c"><rect x="143" y="30" width="12" height="12"/><rect x="143" y="68" width="12" height="12"/></g><rect class="sg p" x="227" y="97" width="10" height="11"/></g>';
+ parts[k]={d:[...svgs[k].querySelectorAll('.d')].map(g=>[...g.children]),c:svgs[k].querySelector('.c'),p:svgs[k].querySelector('.p')};
+}
+const fmt=ms=>{ms=Math.max(0,ms);
+ if(ms<20000){const t=Math.ceil(ms/100);if(t<200)return String(t).padStart(3).replace(/ (?=.$)/,'0').padStart(4)+'.'}
+ const s=Math.ceil(ms/1000);
+ if(s>=6000)return String(Math.floor(s/3600)).padStart(2)+String(Math.floor(s/60)%60).padStart(2,'0')+':';
+ return String(Math.floor(s/60)).padStart(2)+String(s%60).padStart(2,'0')+':'};
+const digits=(k,str)=>{if(shown[k]===str)return;shown[k]=str;const P=parts[k];
+ for(let i=0;i<4;i++)P.d[i].forEach((e,j)=>e.classList.toggle('y',MAP[str[i]].includes(j)));
+ P.c.classList.toggle('y',str[4]===':');P.p.classList.toggle('y',str[4]==='.')};
+
+const col=k=>(k==='L')===S.whiteLeft?'w':'b',side=c=>(c==='w')===S.whiteLeft?'L':'R',other=c=>c==='w'?'b':'w';
+const left=c=>S.rem[c]-(S.mode==='run'&&S.turn===c?Date.now()-t0:0);
+const times=()=>{for(const k of['L','R'])digits(k,fmt(left(col(k))))};
+const freeze=()=>({...S,rem:{w:left('w'),b:left('b')},mode:S.mode==='run'?'pause':S.mode});
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(freeze()))}catch(e){}};
+
+function draw(){
+ const play=S.mode!=='set',run=S.mode==='run';
+ document.body.classList.toggle('play',play);
+ for(const k of['L','R']){const c=col(k),b=$('b'+k),q=s=>b.querySelector(s),name=c==='w'?'White':'Black',mine=play&&S.turn===c;
+  q('.who').textContent=(c==='w'?'\u2654':'\u265A')+'\uFE0E '+name;
+  q('.mv').textContent=S.moves[c]?'Moves '+S.moves[c]:'';
+  q('.tc').textContent=S.label;
+  q('.st').textContent=!mine?'':S.mode==='flag'?'Out of time':S.mode==='pause'?'Paused':'';
+  b.classList.toggle('on',mine&&S.mode!=='flag');b.classList.toggle('flag',mine&&S.mode==='flag');
+  $('l'+k).classList.toggle('on',mine&&run);
+  $('h'+k).setAttribute('aria-label',name+"'s switch");$('h'+k).tabIndex=play?0:-1;
+ }
+ // the player to move has their side of the switch up
+ $('lever').className='lever '+(side(S.turn)==='L'?'r':'l');
+ $('pIcon').setAttribute('d',run?'M5 3h5v18H5zm9 0h5v18h-5z':'M6 3l15 9-15 9z');
+ $('pText').textContent=run?'Pause':S.mode==='pause'?'Resume':'Start';
+ $('kPlay').disabled=S.mode==='flag';$('kTimes').disabled=$('kReset').disabled=run;
+ $('sText').textContent=S.sound?'Sound on':'Sound off';$('wave').style.display=S.sound?'':'none';
+ document.querySelectorAll('.keys button').forEach(b=>b.tabIndex=play?0:-1);
+ document.querySelectorAll('[data-t]').forEach(b=>{const t=T[b.dataset.g][b.dataset.t];b.setAttribute('aria-pressed',!S.custom&&t[0]===S.sec&&t[1]===S.inc)});
+ $('bCust').setAttribute('aria-pressed',S.custom);$('cust').hidden=!S.custom;
+ $('oMin').textContent=$('cMin').value;$('oInc').textContent=$('cInc').value;
+ $('wL').setAttribute('aria-pressed',S.whiteLeft);$('wR').setAttribute('aria-pressed',!S.whiteLeft);
+ times();
+}
+
+// sound
+function audio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume().catch(()=>{})}catch(e){}}
+function tone(f,d,v,type='square',at=0){if(!S.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+at;o.type=type;o.frequency.setValueAtTime(f,t);if(type==='triangle')o.frequency.exponentialRampToValueAtTime(60,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
+function clunk(){if(!S.sound||!ac)return;const n=ac.sampleRate*.035|0,b=ac.createBuffer(1,n,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<n;i++)a[i]=(Math.random()*2-1)*(1-i/n)**3;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;f.type='bandpass';f.frequency.value=1900;g.gain.value=1.1;s.connect(f).connect(g).connect(ac.destination);s.start();tone(190,.07,.5,'triangle')}
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+async function awake(){try{if(!lock||lock.released)lock=await navigator.wakeLock.request('screen')}catch(e){}}
+
+function tick(){cancelAnimationFrame(raf);if(S.mode!=='run')return;
+ const c=S.turn,l=left(c);
+ if(l<=0){S.rem[c]=0;S.mode='flag';for(let i=0;i<3;i++)tone(1500,.16,.18,'square',i*.24);buzz([200,100,200,100,400]);draw();save();return}
+ if(l<=10000&&!beeped[c]&&S.sec>10){beeped[c]=1;tone(1900,.09,.12);tone(1900,.09,.12,'square',.14)}
+ times();raf=requestAnimationFrame(tick)}
+function go(){audio();awake();t0=Date.now();S.mode='run';draw();tick();save()}
+function pause(){S.rem[S.turn]=left(S.turn);S.mode='pause';draw();save()}
+function reset(mode){S.rem={w:S.sec*1000,b:S.sec*1000};S.moves={w:0,b:0};S.turn='w';beeped={};S.mode=mode;draw();save()}
+function press(k){const c=col(k);
+ if(S.mode==='ready'){go();clunk();return}
+ if(S.mode!=='run'||c!==S.turn)return;
+ const l=left(c);if(l<=0){tick();return}
+ S.rem[c]=l+S.inc*1000;if(S.rem[c]>10000)beeped[c]=0;
+ S.moves[c]++;S.turn=other(c);t0=Date.now();audio();clunk();buzz(18);draw();save()}
+
+// setup
+T.forEach((g,i)=>{$('g'+i).innerHTML=g.map((t,j)=>`<button data-g="${i}" data-t="${j}">${t[2]}</button>`).join('');
+ $('g'+i).onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=g[b.dataset.t];Object.assign(S,{sec:t[0],inc:t[1],label:t[2],custom:false});reset('set')}});
+const cust=()=>{const m=+$('cMin').value,n=+$('cInc').value;Object.assign(S,{sec:m*60,inc:n,label:n?m+' | '+n:m+' min',custom:true});reset('set')};
+$('bCust').onclick=()=>{cust();$('cust').scrollIntoView({block:'center',behavior:'smooth'})};
+$('cMin').oninput=$('cInc').oninput=cust;
+$('wL').onclick=()=>{S.whiteLeft=true;draw();save()};$('wR').onclick=()=>{S.whiteLeft=false;draw();save()};
+$('start').onclick=()=>{
+ if(matchMedia('(pointer:coarse)').matches){try{const p=document.documentElement.requestFullscreen?.({navigationUI:'hide'});p?.then(()=>screen.orientation?.lock?.('landscape')).catch(()=>{})}catch(e){}}
+ reset('ready');go();clunk()};
+
+// clock controls
+for(const k of['L','R']){$('h'+k).onpointerdown=e=>{e.preventDefault();press(k)};$('h'+k).onclick=e=>{if(e.detail===0)press(k)}}
+$('kPlay').onclick=()=>S.mode==='run'?pause():go();
+$('kReset').onclick=()=>reset('ready');
+$('kTimes').onclick=()=>{try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(e){}reset('set');scrollTo(0,0)};
+$('kSound').onclick=()=>{S.sound=!S.sound;audio();draw();clunk();save()};
+addEventListener('keydown',e=>{if(S.mode==='set'||e.repeat||e.target.closest('button'))return;if(e.code==='Space'){e.preventDefault();press(side(S.mode==='ready'?'b':S.turn))}else if(e.key==='p'&&S.mode!=='flag')$('kPlay').click()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else if(S.mode==='run'){awake();tick()}});
+
+const start=d=>{let o=d&&d.rem?d:null;if(!o)try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+ if(o&&o.rem&&o.moves)S={...S,...o};
+ if(S.custom){$('cMin').value=S.sec/60;$('cInc').value=S.inc}
+ draw()};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+const hot=window.claude?.hot;
+hot?.snapshot?.(freeze);
+if(hot?.ready)hot.ready(start);else start(hot?.data);
+}
+</script>
+</body>
+</html>
