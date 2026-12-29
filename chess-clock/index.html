@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Chess clock</title>
-<meta name="claude:search" content="A chess clock for a phone laid on its side, drawn like a real digital tournament clock with a rocker switch on top and two LCD screens. Pick a bullet, blitz, rapid or custom time control, press start, and White's time runs until a player taps their side of the switch. Either player can offer a draw for the other to accept or decline. Has increment, pause, reset, move counts and sound. Also known as a chess timer or game clock.">
+<meta name="claude:search" content="A photorealistic chess clock for a phone laid on its side: a black tournament clock with an ivory rocker switch, on a walnut table in front of a chessboard. Pick a bullet, blitz, rapid or custom time control, press start, and White's time runs until a player taps their side of the switch. Has draw offers, increment, pause, reset, move counts and sound. Also known as a chess timer or game clock.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -15,11 +15,11 @@
 <meta name="theme-color" content="#3b2015">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&display=swap">
 <style>
-:root{color-scheme:dark;--wood:#3b2015;--ink:#f8efe6;--chip:#5b3625;--ivory:#f1e9d8;--red:#cf2f27}
+:root{color-scheme:dark;--ink:#f8f1ea;--ivory:#ece2cc;--red:#b8241c}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;color:var(--ink);font:500 16px/1.4 Barlow,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;
- background:repeating-linear-gradient(91deg,#0000 0 13px,#0002 14px 15px,#0000 16px 37px,#ffffff08 38px 40px),repeating-linear-gradient(89.4deg,#0000 0 71px,#0002 74px 77px,#0000 80px 130px),linear-gradient(160deg,#5a3422,var(--wood) 55%,#29150d);background-attachment:fixed;background-color:var(--wood)}
+body{margin:0;color:var(--ink);font:500 16px/1.4 Barlow,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;background:#24130b}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(#170b06a8,#170b06cc),url(wood.webp) center/cover}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:3px solid #ffd9a0;outline-offset:2px}
@@ -28,87 +28,73 @@ button{cursor:pointer;touch-action:manipulation}
 </head>
 <body>
 <style>
-#app{max-width:1100px;margin:auto;padding:14px 16px 0}
-#clock{container-type:size;width:100%;aspect-ratio:2/1;position:relative;user-select:none;-webkit-user-select:none}
-.in{--u:min(1cqw,2.1cqh);position:absolute;inset:0}
-.shade{position:absolute;left:2%;right:2%;bottom:0;height:12%;background:#0009;border-radius:50%;filter:blur(8px)}
-.lever{position:absolute;left:6%;right:6%;top:7%;height:22%;transform-origin:50% 70%;transition:transform .09s cubic-bezier(.3,1.5,.6,1)}
-.lever.l{transform:rotate(-2.6deg)}.lever.r{transform:rotate(2.6deg)}
-.lever i{position:absolute;top:0;bottom:0;width:47%;border-radius:calc(var(--u)*2.4) calc(var(--u)*2.4) 0 0;
- background:linear-gradient(#fff,#efe6d3 18%,#d8ccb4 34%,#b7a98d 70%,#8d8067);box-shadow:inset 0 calc(var(--u)*.35) 0 #fff,inset 0 0 0 calc(var(--u)*.12) #7b6e55}
-.lever i:first-child{left:0}.lever i:nth-child(2){right:0}
-.lever b{position:absolute;left:44%;right:44%;top:26%;bottom:0;background:linear-gradient(#c7bba2,#8d8067)}
-.case{position:absolute;left:1.5%;right:1.5%;top:21%;bottom:3%;border-radius:calc(var(--u)*3.2) calc(var(--u)*3.2) calc(var(--u)*4) calc(var(--u)*4);
- background:linear-gradient(#5a5d63,#3a3c41 5%,#2b2d31 60%,#1d1e21 94%,#101113);box-shadow:inset 0 calc(var(--u)*.3) 0 #8b8f97,inset 0 0 0 calc(var(--u)*.15) #0b0b0c,0 calc(var(--u)*1) calc(var(--u)*1.6) #0008}
-.hump{position:absolute;left:45%;right:45%;top:13%;height:14%;border-radius:calc(var(--u)*1.6) calc(var(--u)*1.6) 0 0;background:linear-gradient(#6a6d74,#46494f 40%,#3a3c41);box-shadow:inset 0 calc(var(--u)*.3) 0 #9a9ea6}
-.bez{position:absolute;top:8%;height:63%;width:45.6%;padding:calc(var(--u)*1.1);border-radius:calc(var(--u)*1.6);background:#0c0c0e;box-shadow:inset 0 calc(var(--u)*.4) calc(var(--u)*.6) #000,0 1px 0 #6b6e75}
-.bez.L{left:2.6%}.bez.R{right:2.6%}
-.lcd{position:relative;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:calc(var(--u)*.8) calc(var(--u)*1.5);border-radius:calc(var(--u)*.7);color:#151a12;
- background:linear-gradient(165deg,#aab39c,#98a28a);box-shadow:inset 0 calc(var(--u)*.6) calc(var(--u)*1.1) #0007;transition:background .15s}
-.on .lcd{background:linear-gradient(165deg,#d3e0bd,#bccba4)}
-.lcd::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(115deg,#ffffff1c 0 26%,#fff0 26.3%);pointer-events:none}
-.lcd p{margin:0;display:flex;justify-content:space-between;font-weight:700;font-size:calc(var(--u)*2.7);line-height:1.15;white-space:nowrap}
-.lcd svg{width:100%;height:100%;display:block}
-.sg{opacity:.055}.sg.y{opacity:1}
-.flag .lcd svg{animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:.25}}
-.led{position:absolute;top:2.2%;width:calc(var(--u)*1.5);height:calc(var(--u)*1.5);border-radius:50%;background:#4a1512;box-shadow:inset 0 0 0 1px #0008}
-.led.L{left:24.5%}.led.R{right:24.5%}
-.led.on{background:#ff4a3a;box-shadow:0 0 calc(var(--u)*1.6) #ff4a3a,inset 0 0 calc(var(--u)*.5) #fff}
-.keys,.dr{position:absolute;left:18%;right:18%;bottom:3%;height:23%;display:flex;justify-content:center;gap:calc(var(--u)*2)}
-.dr.L{left:2.6%;right:auto}.dr.R{left:auto;right:2.6%}
-:is(.keys,.dr) button{flex:0 0 calc(var(--u)*12.5);min-height:0;border:0;background:none;padding:0;color:#f0f0f0;font-weight:600;font-size:max(11px,calc(var(--u)*1.8));line-height:1.2;white-space:nowrap;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.5);z-index:4}
-:is(.keys,.dr) span{width:calc(var(--u)*9.5);height:calc(var(--u)*4.6);border-radius:99px;display:grid;place-items:center;background:linear-gradient(#8d9098,#5e6168);box-shadow:0 calc(var(--u)*.5) 0 #111,inset 0 1px 0 #c2c5cb}
-.keys .go span{background:linear-gradient(#ee5247,#b3231c);box-shadow:0 calc(var(--u)*.5) 0 #3d0906,inset 0 1px 0 #ffa79f}
-:is(.keys,.dr) button:active span{transform:translateY(calc(var(--u)*.4));box-shadow:none}
-:is(.keys,.dr) button:disabled{opacity:.38;cursor:default}
-.dr span{font-size:calc(var(--u)*3.4);font-weight:700;line-height:1;color:#241208;background:linear-gradient(#fbf5e8,#c9bb9d)}
-.ask{position:relative;z-index:4;margin:0 calc(var(--u)*-.7);padding:calc(var(--u)*.8);border-radius:calc(var(--u)*.8);background:#15190f;color:#fff;text-align:center;font-weight:700;font-size:calc(var(--u)*2.7);line-height:1.2}
-.ask[hidden]{display:none}.asking p:last-of-type{display:none}
-.ask div{display:flex;gap:calc(var(--u)*1);margin-top:calc(var(--u)*.7)}
-.ask button{flex:1;border:0;border-radius:calc(var(--u)*.8);min-height:calc(var(--u)*5.6);padding:0;color:#fff;font-weight:700;font-size:calc(var(--u)*2.6)}
-.yes{background:#1f7a3d}.no{background:#b3231c}
-.over .ask div{display:none}.over .ask{font-size:calc(var(--u)*4.2);padding:calc(var(--u)*1.2)}
-.keys svg{width:calc(var(--u)*2.8);height:calc(var(--u)*2.8);fill:#fff}
-.hit{position:absolute;top:0;height:77%;width:50%;border:0;background:none;padding:0;z-index:3;touch-action:none}
+/* The scene is one rendered picture. --c is one centimetre of the real model; x is measured from the clock's middle, z up from its base. */
+#app{max-width:1100px;margin:auto;padding:0 16px}
+#clock{container-type:size;margin:0 -16px;aspect-ratio:1.72;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body:not(.play) #clock{-webkit-mask:linear-gradient(#000 84%,#0000);mask:linear-gradient(#000 84%,#0000)}
+#clock>*{--c:min(100cqw/27,100cqh/12.7)}
+.scene{position:absolute;width:calc(var(--c)*33);height:calc(var(--c)*18.5);left:calc(50cqw - var(--c)*16.5);top:calc(50cqh - var(--c)*10.15)}
+.scene img{position:absolute;display:block;pointer-events:none}
+#base{inset:0;width:100%;height:100%}
+.lv{left:calc(var(--c)*3);width:calc(var(--c)*27);top:calc(var(--c)*3.3);height:calc(var(--c)*4.35);opacity:0}
+.at{position:absolute;left:calc(var(--c)*(16.5 + var(--x) - var(--w)/2));top:calc(var(--c)*(16 - var(--z) - var(--h)/2));width:calc(var(--c)*var(--w));height:calc(var(--c)*var(--h))}
+.lcd{display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:calc(var(--c)*.16) calc(var(--c)*.4);border-radius:calc(var(--c)*.2);color:#12170f}
+.lcd::before{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(#f4ffd8,#d6e8b0);mix-blend-mode:soft-light;opacity:0;transition:opacity .12s}
+.lcd.on::before{opacity:.8}
+.lcd::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(112deg,#ffffff24 0 15%,#fff0 31%)}
+.lcd p{position:relative;margin:0;display:flex;justify-content:space-between;font-weight:600;font-size:calc(var(--c)*.6);line-height:1.15;white-space:nowrap;opacity:.86}
+.lcd svg{position:relative;width:100%;height:100%;display:block}
+.sg{opacity:.035}.sg.y{opacity:.9}
+.flag svg{animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:.25}}
+.led{--w:1.6;--h:1.6;--z:1.98;opacity:0;transition:opacity .05s;-webkit-mask:radial-gradient(#000 45%,#0000 70%);mask:radial-gradient(#000 45%,#0000 70%)}
+.led.on{opacity:1}
+.led,.key i{background:url(keys.webp) no-repeat calc(var(--c)*-1*(13.5 + var(--x) - var(--w)/2)) calc(var(--c)*-1*(2.875 - var(--z) - var(--h)/2))/calc(var(--c)*27) calc(var(--c)*1.775)}
+.key{--w:3;--h:2.5;--z:1.55;border:0;background:none;padding:0;z-index:4;border-radius:calc(var(--c)*.4)}
+.key i{--w:2.6;--h:1.4;--z:1.98;position:absolute;left:calc(var(--c)*.2);top:calc(var(--c)*.12);width:calc(var(--c)*2.6);height:calc(var(--c)*1.4);opacity:0}
+.key:active i{opacity:1}
+.hit{position:absolute;top:0;height:calc(50cqh + var(--c)*2.75);width:50%;border:0;background:none;padding:0;z-index:3;touch-action:none}
 .hit.L{left:0}.hit.R{right:0}
-body:not(.play) :is(.hit,.keys,.dr){pointer-events:none}
+.ask{position:relative;z-index:4;margin:0 calc(var(--c)*-.2) calc(var(--c)*.04);padding:calc(var(--c)*.12) calc(var(--c)*.16) calc(var(--c)*.16);border-radius:calc(var(--c)*.2);background:#141a10f2;color:#e9f2d9;text-align:center;font-weight:700;font-size:calc(var(--c)*.6);line-height:1.15}
+.ask[hidden]{display:none}.asking p:last-of-type{display:none}
+.ask div{display:flex;gap:calc(var(--c)*.25);margin-top:calc(var(--c)*.15)}
+.ask button{flex:1;border:0;border-radius:calc(var(--c)*.22);min-height:calc(var(--c)*1.24);padding:0;color:#fff;font-weight:700;font-size:calc(var(--c)*.64);box-shadow:inset 0 1px 0 #ffffff55,0 1px 2px #000}
+.yes{background:linear-gradient(#35924f,#176330)}.no{background:linear-gradient(#c93a30,#8a1610)}
+.over .ask div{display:none}.over .ask{font-size:calc(var(--c)*1);padding:calc(var(--c)*.3)}
+body:not(.play) :is(.hit,.key){pointer-events:none}
 body.play{overflow:hidden;touch-action:none;overscroll-behavior:none}
 .play #app{max-width:none;padding:0}.play #set{display:none}
-.play #clock{position:fixed;left:0;top:0;width:100vw;height:100vh;width:100dvw;height:100dvh;aspect-ratio:auto}
-.play .in{inset:6px 8px}
+.play #clock{position:fixed;left:0;top:0;margin:0;width:100vw;height:100vh;width:100dvw;height:100dvh;aspect-ratio:auto}
 @media(orientation:portrait){.play #clock{width:100vh;height:100vw;width:100dvh;height:100dvw;transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}}
 </style>
 <main id="app">
-<section id="clock" aria-label="Chess clock"><div class="in">
- <div class="shade"></div><div class="lever" id="lever"><b></b><i></i><i></i></div><div class="hump"></div>
- <div class="case">
-  <div class="bez L" id="bL"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div></div>
-  <div class="bez R" id="bR"><div class="lcd"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div></div>
-  <div class="led L" id="lL"></div><div class="led R" id="lR"></div>
-  <div class="dr L"><button id="dL"><span>½</span>Draw offer</button></div><div class="dr R"><button id="dR"><span>½</span>Draw offer</button></div>
-  <div class="keys">
-   <button id="kTimes"><span><svg viewBox="0 0 24 24"><path d="M3 5h18v3H3zm0 6h18v3H3zm0 6h18v3H3z"/></svg></span>Times</button>
-   <button id="kPlay" class="go"><span><svg viewBox="0 0 24 24"><path id="pIcon" d=""/></svg></span><em id="pText" style="font-style:normal">Pause</em></button>
-   <button id="kReset"><span><svg viewBox="0 0 24 24"><path d="M12 4V0L6 6l6 6V7.5A5.5 5.5 0 1 1 6.5 13H3a9 9 0 1 0 9-9z"/></svg></span>Reset</button>
-   <button id="kSound"><span><svg viewBox="0 0 24 24"><path d="M3 8v8h5l6 5V3L8 8z"/><path id="wave" d="M16.5 8v8a5 5 0 0 0 0-8zm0-4.500v2.200a7 7 0 0 1 0 12.600v2.200a9 9 0 0 0 0-17z"/></svg></span><em id="sText" style="font-style:normal">Sound on</em></button>
-  </div>
- </div>
- <button class="hit L" id="hL"></button><button class="hit R" id="hR"></button>
-</div></section>
+<section id="clock" aria-label="Chess clock"><div class="scene">
+ <img id="base" src="base.webp" alt=""><img class="lv" id="lv0" src="lev0.webp" alt=""><img class="lv" id="lv1" src="lev1.webp" alt="">
+ <div class="lcd at" id="bL" style="--x:-6.35;--z:6.05;--w:10.3;--h:4.4"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div>
+ <div class="lcd at" id="bR" style="--x:6.35;--z:6.05;--w:10.3;--h:4.4"><p><span class="who"></span><span class="mv"></span></p><svg viewBox="0 -3 318 114" aria-hidden="true"></svg><p><span class="tc"></span><span class="st"></span></p><div class="ask" hidden><b></b><div><button class="yes">Accept</button><button class="no">Decline</button></div></div></div>
+ <div class="led at" id="lL" style="--x:-8"></div><div class="led at" id="lR" style="--x:8"></div>
+ <button class="key at" id="dL" aria-label="Left side: offer a draw" style="--x:-11.1"><i></i></button>
+ <button class="key at" id="kTimes" aria-label="Times" style="--x:-4.65"><i></i></button>
+ <button class="key at" id="kPlay" aria-label="Start" style="--x:-1.55"><i></i></button>
+ <button class="key at" id="kReset" aria-label="Reset" style="--x:1.55"><i></i></button>
+ <button class="key at" id="kSound" aria-label="Sound" style="--x:4.65"><i></i></button>
+ <button class="key at" id="dR" aria-label="Right side: offer a draw" style="--x:11.1"><i></i></button>
+</div><button class="hit L" id="hL"></button><button class="hit R" id="hR"></button></section>
 <style>
-#set h1{font-size:32px;line-height:1.05;margin:16px 0 2px}
+#set{position:relative}
+#set h1{font-size:32px;line-height:1.05;margin:4px 0 2px}
 #set h2{font-size:17px;margin:16px 0 8px}
-.g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.g button{min-height:50px;border:0;border-radius:10px;background:var(--chip);font-weight:600;font-size:18px;box-shadow:inset 0 1px 0 #ffffff24,0 2px 0 #1d0e08}
-.g button[aria-pressed=true]{background:var(--ivory);color:#241208}
+.g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.g button{min-height:50px;border:0;border-radius:12px;font-weight:600;font-size:18px;background:linear-gradient(#4b4d53,#2e3034 45%,#232428);box-shadow:inset 0 1px 0 #ffffff3d,inset 0 -2px 2px #0006,0 0 0 1.5px #0c0c0d,0 5px 9px #000a}
+.g button:active{transform:translateY(1px);box-shadow:inset 0 2px 4px #0009,0 0 0 1.5px #0c0c0d,0 1px 2px #000a}
+.g button[aria-pressed=true]{color:#24170e;background:linear-gradient(#fffaf0,var(--ivory) 40%,#cdbf9f);box-shadow:inset 0 1px 0 #fff,inset 0 -2px 3px #8a785855,0 0 0 1.5px #0c0c0d,0 5px 9px #000a}
 #cust{display:grid;gap:4px;padding-top:12px}#cust[hidden]{display:none}
 #cust label{display:flex;justify-content:space-between}
-#cust input{width:100%;height:44px;accent-color:var(--red);margin:0}
+#cust input{width:100%;height:44px;accent-color:#e0463c;margin:0}
 .two{grid-template-columns:repeat(2,minmax(0,1fr))}
-.bar{position:sticky;bottom:0;margin:16px -16px 0;padding:12px 16px 16px;background:linear-gradient(#2b160e00,#2b160e 30%);z-index:5}
-#start{width:100%;min-height:58px;border:0;border-radius:12px;background:var(--red);color:#fff;font-size:22px;font-weight:700;box-shadow:inset 0 1px 0 #ff9b93,0 3px 0 #5e100b}
+.bar{position:sticky;bottom:0;margin:16px -16px 0;padding:18px 16px 16px;background:linear-gradient(#160b0600,#160b06e6 40%);z-index:5}
+#start{width:100%;min-height:58px;border:0;border-radius:16px;color:#fff;font-size:22px;font-weight:700;background:linear-gradient(#d8463c,var(--red) 40%,#8c130d);box-shadow:inset 0 1px 0 #ffb3ac,inset 0 -3px 4px #0004,0 0 0 2px #0c0c0d,0 6px 12px #000b}
 #start:active{transform:translateY(2px)}
-@media(min-width:620px){body:not(.play) #app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}body:not(.play) #clock{position:sticky;top:20px}#set h1{margin-top:4px}}
+@media(min-width:620px){body:not(.play) #app{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px}body:not(.play) #clock{position:sticky;top:0;margin-right:0}#set h1{margin-top:18px}}
 </style>
 <section id="set">
  <h1>Pick your time</h1>
@@ -122,8 +108,7 @@ body.play{overflow:hidden;touch-action:none;overscroll-behavior:none}
  </div>
  <h2>White sits on the</h2><div class="g two"><button id="wL">Left</button><button id="wR">Right</button></div>
  <div class="bar"><button id="start">Start</button></div>
-</section>
-</main>
+</section></main>
 <script>
 {
 const $=i=>document.getElementById(i),KEY='chess-clock-1';
@@ -133,14 +118,14 @@ const T=[[[60,0,'1 min'],[60,1,'1 | 1'],[120,1,'2 | 1'],[30,0,'30 sec'],[20,1,'2
  [[600,0,'10 min'],[600,5,'10 | 5'],[900,10,'15 | 10'],[1200,0,'20 min'],[1800,0,'30 min'],[3600,0,'60 min']]];
 // offer: colour that offered a draw. said: colour whose offer was declined. last: move count at each colour's last offer.
 // mode: set, ready, run, pause, flag, draw. rem in ms per colour. turn: whose clock runs.
-let S={sec:600,inc:0,label:'10 min',custom:false,whiteLeft:true,sound:true,mode:'set',rem:{w:6e5,b:6e5},turn:'w',moves:{w:0,b:0},offer:null,said:null,last:{w:-1,b:-1}},t0=0,beeped={},askAt=0,raf=0,ac,lock;
+let S={sec:600,inc:0,label:'10 min',custom:false,whiteLeft:true,sound:true,mode:'set',rem:{w:6e5,b:6e5},turn:'w',moves:{w:0,b:0},offer:null,said:null,last:{w:-1,b:-1}},t0=0,beeped={},askAt=0,note={},raf=0,ac,lock;
 
 // seven-segment digits
 const H=y=>`7,${y} 13,${y-6} 47,${y-6} 53,${y} 47,${y+6} 13,${y+6}`,V=(x,y)=>`${x},${y} ${x+6},${y+6} ${x+6},${y+40} ${x},${y+46} ${x-6},${y+40} ${x-6},${y+6}`;
 const SEG=[H(6),V(54,7),V(54,55),H(102),V(6,55),V(6,7),H(54)],MAP={0:'012345',1:'12',2:'01346',3:'01236',4:'1256',5:'02356',6:'023456',7:'012',8:'0123456',9:'012356',' ':''};
 const svgs={L:document.querySelector('#bL svg'),R:document.querySelector('#bR svg')},parts={},shown={};
 for(const k in svgs){
- svgs[k].innerHTML='<g transform="translate(11,0) skewX(-5)" fill="#10150d">'+[0,72,166,238].map(x=>`<g class="d" transform="translate(${x},0)">${SEG.map(p=>`<polygon class="sg" points="${p}"/>`).join('')}</g>`).join('')+'<g class="sg c"><rect x="143" y="30" width="12" height="12"/><rect x="143" y="68" width="12" height="12"/></g><rect class="sg p" x="227" y="97" width="10" height="11"/></g>';
+ svgs[k].innerHTML=`<use href="#seg${k}" x="3.5" y="4.5" opacity=".17"/>`+`<g id="seg${k}">`+'<g transform="translate(11,0) skewX(-5)" fill="#10150d">'+[0,72,166,238].map(x=>`<g class="d" transform="translate(${x},0)">${SEG.map(p=>`<polygon class="sg" points="${p}"/>`).join('')}</g>`).join('')+'<g class="sg c"><rect x="143" y="30" width="12" height="12"/><rect x="143" y="68" width="12" height="12"/></g><rect class="sg p" x="227" y="97" width="10" height="11"/></g></g>';
  parts[k]={d:[...svgs[k].querySelectorAll('.d')].map(g=>[...g.children]),c:svgs[k].querySelector('.c'),p:svgs[k].querySelector('.p')};
 }
 const fmt=ms=>{ms=Math.max(0,ms);
@@ -158,30 +143,36 @@ const times=()=>{for(const k of['L','R'])digits(k,fmt(left(col(k))))};
 const freeze=()=>({...S,rem:{w:left('w'),b:left('b')},mode:S.mode==='run'?'pause':S.mode});
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(freeze()))}catch(e){}};
 
+// the switch rocks through a halfway picture
+let lev='',levT=0;
+function setLever(k){if(k===lev)return;const first=!lev;lev=k;clearTimeout(levT);const end=()=>{$('lv0').style.opacity=0;$('lv1').style.opacity=k==='R'?1:0};
+ if(first)return end();$('lv0').style.opacity=1;levT=setTimeout(end,45)}
+// a short message on the screens
+let noteT=0;
+function tell(cs,t){note={};for(const c of cs)note[c]=t;clearTimeout(noteT);noteT=setTimeout(()=>{note={};draw()},1500);draw()}
+
 function draw(){
  const play=S.mode!=='set',run=S.mode==='run';
  document.body.classList.toggle('play',play);
  for(const k of['L','R']){const c=col(k),b=$('b'+k),q=s=>b.querySelector(s),name=c==='w'?'White':'Black',mine=play&&S.turn===c;
   q('.who').textContent=(c==='w'?'\u2654':'\u265A')+'\uFE0E '+name;
   q('.mv').textContent=S.moves[c]?'Moves '+S.moves[c]:'';
-  q('.tc').textContent=S.label;
-  q('.st').textContent=!mine?'':S.mode==='flag'?'Out of time':S.mode==='pause'?'Paused':'';
+  q('.tc').textContent=S.label+(S.sound?'':', muted');
+  q('.st').textContent=!mine?'':S.mode==='flag'?'Out of time':S.mode==='pause'?'Paused':S.mode==='ready'?'Press start':'';
   if(S.mode==='run'||S.mode==='pause'){if(S.offer===c)q('.st').textContent='Draw offered';else if(S.said===c)q('.st').textContent='Draw declined'}
+  if(play&&note[c])q('.st').textContent=note[c];
   const over=S.mode==='draw',asked=!over&&S.offer===other(c);
-  q('.ask').hidden=!(over||asked);q('.lcd').classList.toggle('asking',over||asked);b.classList.toggle('over',over);
+  q('.ask').hidden=!(over||asked);b.classList.toggle('asking',over||asked);b.classList.toggle('over',over);
   q('.ask b').textContent=over?"It's a draw":'Do you accept the draw?';
-  $('d'+k).disabled=play&&!canOffer(c);$('d'+k).tabIndex=play?0:-1;
+  $('d'+k).tabIndex=play?0:-1;
   b.classList.toggle('on',mine&&S.mode!=='flag'&&S.mode!=='draw');b.classList.toggle('flag',mine&&S.mode==='flag');
   $('l'+k).classList.toggle('on',mine&&run);
   $('h'+k).setAttribute('aria-label',name+"'s switch");$('h'+k).tabIndex=play?0:-1;
  }
  // the player to move has their side of the switch up
- $('lever').className='lever '+(side(S.turn)==='L'?'r':'l');
- $('pIcon').setAttribute('d',run?'M5 3h5v18H5zm9 0h5v18h-5z':'M6 3l15 9-15 9z');
- $('pText').textContent=run?'Pause':S.mode==='pause'?'Resume':'Start';
- $('kPlay').disabled=S.mode==='flag'||S.mode==='draw';$('kTimes').disabled=$('kReset').disabled=run;
- $('sText').textContent=S.sound?'Sound on':'Sound off';$('wave').style.display=S.sound?'':'none';
- document.querySelectorAll('.keys button').forEach(b=>b.tabIndex=play?0:-1);
+ setLever(side(S.turn));
+ $('kPlay').setAttribute('aria-label',run?'Pause':S.mode==='pause'?'Resume':'Start');$('kSound').setAttribute('aria-pressed',S.sound);
+ document.querySelectorAll('.key').forEach(b=>b.tabIndex=play?0:-1);
  document.querySelectorAll('[data-t]').forEach(b=>{const t=T[b.dataset.g][b.dataset.t];b.setAttribute('aria-pressed',!S.custom&&t[0]===S.sec&&t[1]===S.inc)});
  $('bCust').setAttribute('aria-pressed',S.custom);$('cust').hidden=!S.custom;
  $('oMin').textContent=$('cMin').value;$('oInc').textContent=$('cInc').value;
@@ -192,7 +183,7 @@ function draw(){
 // sound
 function audio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume().catch(()=>{})}catch(e){}}
 function tone(f,d,v,type='square',at=0){if(!S.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+at;o.type=type;o.frequency.setValueAtTime(f,t);if(type==='triangle')o.frequency.exponentialRampToValueAtTime(60,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
-function clunk(){if(!S.sound||!ac)return;const n=ac.sampleRate*.035|0,b=ac.createBuffer(1,n,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<n;i++)a[i]=(Math.random()*2-1)*(1-i/n)**3;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;f.type='bandpass';f.frequency.value=1900;g.gain.value=1.1;s.connect(f).connect(g).connect(ac.destination);s.start();tone(190,.07,.5,'triangle')}
+function clunk(){if(!S.sound||!ac)return;const n=ac.sampleRate*.035|0,b=ac.createBuffer(1,n,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<n;i++)a[i]=(Math.random()*2-1)*(1-i/n)**3;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;f.type='bandpass';f.frequency.value=1900;g.gain.value=1.1;s.connect(f).connect(g).connect(ac.destination);s.start();const s2=ac.createBufferSource(),g2=ac.createGain();s2.buffer=b;s2.playbackRate.value=1.5;g2.gain.value=.35;s2.connect(g2).connect(ac.destination);s2.start(ac.currentTime+.028);tone(190,.07,.5,'triangle')}
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 async function awake(){try{if(!lock||lock.released)lock=await navigator.wakeLock.request('screen')}catch(e){}}
 
@@ -214,7 +205,7 @@ function press(k){const c=col(k);
 
 // draw offers: one per move, and the clock keeps running while the other player decides
 function canOffer(c){return(S.mode==='run'||S.mode==='pause')&&!S.offer&&S.last[c]!==S.moves[c]}
-function offer(c){if(!canOffer(c))return;S.offer=c;S.said=null;S.last[c]=S.moves[c];askAt=Date.now();audio();tone(660,.14,.16,'sine');tone(880,.22,.16,'sine',.13);buzz([40,60,40]);draw();save()}
+function offer(c){if(!canOffer(c)){if(S.mode==='run'||S.mode==='pause')tell([c],S.offer===other(c)?'Answer first':'Already offered');return}S.offer=c;S.said=null;S.last[c]=S.moves[c];askAt=Date.now();audio();tone(660,.14,.16,'sine');tone(880,.22,.16,'sine',.13);buzz([40,60,40]);draw();save()}
 function answer(c,yes){if(S.offer!==other(c)||Date.now()-askAt<400)return; // ignores a tap already on its way
  if(yes){if(S.mode==='run'){const l=left(S.turn);if(l<=0){tick();return}S.rem[S.turn]=l}S.mode='draw';S.offer=S.said=null;tone(523,.18,.16,'sine');tone(659,.18,.16,'sine',.15);tone(784,.35,.16,'sine',.3)}
  else{S.said=S.offer;S.offer=null;tone(300,.2,.16,'sine')}
@@ -234,11 +225,12 @@ $('start').onclick=()=>{
 // clock controls
 for(const k of['L','R']){$('h'+k).onpointerdown=e=>{e.preventDefault();press(k)};$('h'+k).onclick=e=>{if(e.detail===0)press(k)}}
 for(const k of['L','R']){$('d'+k).onclick=()=>offer(col(k));$('b'+k).querySelector('.yes').onclick=()=>answer(col(k),true);$('b'+k).querySelector('.no').onclick=()=>answer(col(k),false)}
-$('kPlay').onclick=()=>S.mode==='run'?pause():go();
-$('kReset').onclick=()=>reset('ready');
-$('kTimes').onclick=()=>{try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(e){}reset('set');scrollTo(0,0)};
+const over=()=>S.mode==='flag'||S.mode==='draw';
+$('kPlay').onclick=()=>over()?tell(['w','b'],'Press reset'):S.mode==='run'?pause():go();
+$('kReset').onclick=()=>S.mode==='run'?tell(['w','b'],'Pause first'):reset('ready');
+$('kTimes').onclick=()=>{if(S.mode==='run')return tell(['w','b'],'Pause first');try{document.fullscreenElement&&document.exitFullscreen().catch(()=>{})}catch(e){}reset('set');scrollTo(0,0)};
 $('kSound').onclick=()=>{S.sound=!S.sound;audio();draw();clunk();save()};
-addEventListener('keydown',e=>{if(S.mode==='set'||e.repeat||e.target.closest('button'))return;if(e.code==='Space'){e.preventDefault();press(side(S.mode==='ready'?'b':S.turn))}else if(e.key==='p'&&!$('kPlay').disabled)$('kPlay').click()});
+addEventListener('keydown',e=>{if(S.mode==='set'||e.repeat||e.target.closest('button'))return;if(e.code==='Space'){e.preventDefault();press(side(S.mode==='ready'?'b':S.turn))}else if(e.key==='p'&&!over())$('kPlay').click()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else if(S.mode==='run'){awake();tick()}});
 
 const start=d=>{let o=d&&d.rem?d:null;if(!o)try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}
