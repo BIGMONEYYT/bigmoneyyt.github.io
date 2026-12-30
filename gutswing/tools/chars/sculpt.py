@@ -19,8 +19,8 @@ def euler(rx=0,ry=0,rz=0):
     return (Z@Y@X).T   # rows = local axes in world
 class Model:
     def __init__(s): s.P=[]; s.M=[]; s.names={}; s.stack=[]; s.sym=True
-    def mat(s,name,rgb,hide=0,rough=.7,fur=0,flow=(0,0,0),wr=0,glow=0,flesh=0,ls=1):
-        s.names[name]=len(s.M); s.M.append([*rgb,hide,rough,fur,*flow,wr,glow,flesh,ls,0]); return name
+    def mat(s,name,rgb,hide=0,rough=.7,fur=0,flow=(0,0,0),wr=0,glow=0,flesh=0,ls=1,crack=0):
+        s.names[name]=len(s.M); s.M.append([*rgb,hide,rough,fur,*flow,wr,glow,flesh,ls,crack]); return name
     def flow(s,name,flow,**kw):
         """copy of a material with a different fur flow"""
         n=name+'@%.2f,%.2f,%.2f'%tuple(flow)+str(kw)

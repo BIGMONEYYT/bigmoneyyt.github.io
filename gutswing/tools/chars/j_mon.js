@@ -1,4 +1,4 @@
-const MO=await import('/bigmoneyyt.github.io/gutswing/js/monster.js'); await MO.loadMonster(); const s=mkscene(true); const m=MO.createMonster(); s.add(m.group); const out=[]; const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const MO=await import('/bigmoneyyt.github.io/gutswing/r/4/js/monster.js'); await MO.loadMonster(); const s=mkscene(true); const m=MO.createMonster(); s.add(m.group); const out=[]; const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const sim=(state,v,T,mouth,o={})=>{ const p=o.p?V(...o.p):V(0,0,v*T); const vel=o.v?V(...o.v):V(0,0,-v); m.setMouth(mouth); m.state.init=false; const start=p.clone().addScaledVector(vel,0); for(let t=0;t<T;t+=1/60){ start.addScaledVector(vel,1/60); m.update(1/60,{pos:start,vel,yaw:0,state,climbNormal:o.n?V(...o.n):null}); } return start; };
 const S=(c,t,f=38,w=520,h=560)=>{ const k=cam(c,t,f); shoot(s,k,w,h); m.update(0,last); out.push(shoot(s,k,w,h)); }; let last;
 const go=(state,v,T,mouth,o)=>{ const p=sim(state,v,T,mouth,o); last={pos:p,vel:o&&o.v?V(...o.v):V(0,0,-v),yaw:0,state,climbNormal:o&&o.n?V(...o.n):null}; return p; };

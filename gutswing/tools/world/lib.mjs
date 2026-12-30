@@ -45,8 +45,19 @@ export function surfaceNets(f,min,max,h,prep){
   if(D(r[0],r[2])<D(r[1],r[3]))idx.push(r[0],r[1],r[2],r[0],r[2],r[3]);else idx.push(r[0],r[1],r[3],r[1],r[2],r[3])}
  console.log('  nets blocks',blocks,'verts',pos.length/3,'tris',idx.length/3,'borderMiss',miss);return{pos,nor,idx}}
 
+// spine with as few straight pieces as a tolerance allows; drawn limb and collider tube share it exactly
+export function reduceSpine(C,tol){const keep=new Set([0,C.length-1]);const go=(a,b)=>{let m=0,mi=0;for(let i=a+1;i<b;i++){const A=C[a],D=V.sub(C[b],A),L=V.dot(D,D)||1e-9,t=clamp(V.dot(V.sub(C[i],A),D)/L,0,1);const e=Math.hypot(C[i][0]-A[0]-D[0]*t,C[i][1]-A[1]-D[1]*t,C[i][2]-A[2]-D[2]*t)+Math.abs(C[i][3]-mix(A[3],C[b][3],t))*.8;if(e>m){m=e;mi=i}}if(m>tol){keep.add(mi);go(a,mi);go(mi,b)}};go(0,C.length-1);return C.filter((_,i)=>keep.has(i))}
 // ---- mesh soup. layer weights w[4], tint rgb, gloss, emi (emissive multiplier), col (collide 0/1/2=collider only)
-export class Soup{constructor(){this.pos=[];this.nor=[];this.w=[];this.tint=[];this.gloss=[];this.emi=[];this.ax=[];this.idx=[];this.tset=[];this.tcol=[];this.m=null}
+export class Soup{constructor(){this.pos=[];this.nor=[];this.w=[];this.tint=[];this.gloss=[];this.emi=[];this.ax=[];this.idx=[];this.tset=[];this.tcol=[];this.m=null;this.colMesh=[];this.colBox=[]}
+ // ---- collider side: boxes and tubes are recorded as clean primitives, never as their dressed-up visual mesh
+ ctype(M){const m=(M.w||[1,0,0,0]),k=m.indexOf(Math.max(...m)),set=M.set??2;return set===1?[1,1,1,3][k]:set===0||set===3?[0,7,1,2][k]:[6,3,1,4][k]}
+ cmesh(pos,idx,ty,o={}){const P=[];for(let i=0;i<pos.length;i+=3)P.push(...this.tp([pos[i],pos[i+1],pos[i+2]]));this.colMesh.push({pos:P,idx:[...idx],ty,...o})}
+ cbox(w,h,d,r,ty,oy=0){const H=[w/2,h/2,d/2],c=r>.085?r*.5:0;const inv=[[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(p=>this.tp([p[0],p[1]+oy,p[2]]));
+  const pos=[],idx=[],q=(a,b,c2,e)=>{const n=pos.length/3;for(const p of[a,b,c2,e])if(p)pos.push(p[0],p[1]+oy,p[2]);idx.push(n,n+1,n+2);if(e)idx.push(n,n+2,n+3)};
+  for(let ax=0;ax<3;ax++)for(const s of[-1,1]){const u=(ax+1)%3,v=(ax+2)%3,A=H[u]-c,B=H[v]-c;const P=(a,b)=>{const p=[0,0,0];p[ax]=s*H[ax];p[u]=a;p[v]=b;return p};const f=[P(-A,-B),P(A,-B),P(A,B),P(-A,B)];if(s<0)f.reverse();q(...f)}
+  if(c){for(let ax=0;ax<3;ax++){const u=(ax+1)%3,v=(ax+2)%3,L=H[ax]-c;for(const su of[-1,1])for(const sv of[-1,1]){const P=(a,k)=>{const p=[0,0,0];p[ax]=a;p[u]=su*(H[u]-(k?c:0));p[v]=sv*(H[v]-(k?0:c));return p};const f=[P(-L,0),P(L,0),P(L,1),P(-L,1)];if(su*sv<0)f.reverse();const n=V.cross(V.sub(f[1],f[0]),V.sub(f[2],f[0]));const o=[0,0,0];o[u]=su;o[v]=sv;if(V.dot(n,o)<0)f.reverse();q(...f)}}
+   for(const x of[-1,1])for(const y of[-1,1])for(const z of[-1,1]){const f=[[x*H[0],y*(H[1]-c),z*(H[2]-c)],[x*(H[0]-c),y*H[1],z*(H[2]-c)],[x*(H[0]-c),y*(H[1]-c),z*H[2]]];const n=V.cross(V.sub(f[1],f[0]),V.sub(f[2],f[0]));if(V.dot(n,[x,y,z])<0)f.reverse();q(...f)}}
+  this.cmesh(pos,idx,ty,{box:{o:inv[0],x:V.sub(inv[1],inv[0]),y:V.sub(inv[2],inv[0]),z:V.sub(inv[3],inv[0]),H}})}
  at(o={}){const s=o.s??1,[x,y,z]=o.p||[0,0,0],yaw=o.yaw||0,pitch=o.pitch||0,roll=o.roll||0;const cy=Math.cos(yaw),sy=Math.sin(yaw),cx=Math.cos(pitch),sx=Math.sin(pitch),cz=Math.cos(roll),sz=Math.sin(roll);
   // R = Ry*Rx*Rz
   const R=[cy*cz+sy*sx*sz,-cy*sz+sy*sx*cz,sy*cx,cx*sz,cx*cz,-sx,-sy*cz+cy*sx*sz,sy*sz+cy*sx*cz,cy*cx];const parent=this.m;const S=Object.create(this);S.m={R,s,t:[x,y,z],parent};return S}
@@ -54,21 +65,22 @@ export class Soup{constructor(){this.pos=[];this.nor=[];this.w=[];this.tint=[];t
  tn(n){let m=this.m,q=n;while(m){const R=m.R,[a,b,c]=q;q=[R[0]*a+R[1]*b+R[2]*c,R[3]*a+R[4]*b+R[5]*c,R[6]*a+R[7]*b+R[8]*c];m=m.parent}return q}
  v(p,n,M){const q=this.tp(p),k=this.tn(n);this.pos.push(...q);this.nor.push(...k);const a=M.f?{...M,...M.f(q,k)}:M;this.w.push(...(a.w||[1,0,0,0]));this.tint.push(...(a.t||[1,1,1]));this.gloss.push(a.g??.15);this.emi.push(a.e||0);this.ax.push(a.ax||0);return this.pos.length/3-1}
  tri(a,b,c,M){this.idx.push(a,b,c);this.tset.push(M.set??2);this.tcol.push(M.c??1)}
- raw(pos,nor,idx,M,flip){const o=[];for(let i=0;i<pos.length;i+=3)o.push(this.v([pos[i],pos[i+1],pos[i+2]],[nor[i],nor[i+1],nor[i+2]],M));for(let i=0;i<idx.length;i+=3)flip?this.tri(o[idx[i]],o[idx[i+2]],o[idx[i+1]],M):this.tri(o[idx[i]],o[idx[i+1]],o[idx[i+2]],M)}
+ raw(pos,nor,idx,M,flip){if((M.c??1)>0&&(M.c??1)<3){const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let i=0;i<pos.length;i++){mn[i%3]=Math.min(mn[i%3],pos[i]);mx[i%3]=Math.max(mx[i%3],pos[i])}const sz=Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])*(this.m?this.m.s:1);if(sz<.34){if(M.c===2)return;return this.raw(pos,nor,idx,{...M,c:0},flip)}const I=[];for(let i=0;i<idx.length;i+=3)flip?I.push(idx[i],idx[i+2],idx[i+1]):I.push(idx[i],idx[i+1],idx[i+2]);this.cmesh(pos,I,this.ctype(M.f?{...M,...M.f([pos[0],pos[1],pos[2]],[nor[0],nor[1],nor[2]])}:M),{soft:M.soft??.014});if(M.c===2)return;M={...M,c:0}}const o=[];for(let i=0;i<pos.length;i+=3)o.push(this.v([pos[i],pos[i+1],pos[i+2]],[nor[i],nor[i+1],nor[i+2]],M));for(let i=0;i<idx.length;i+=3)flip?this.tri(o[idx[i]],o[idx[i+2]],o[idx[i+1]],M):this.tri(o[idx[i]],o[idx[i+1]],o[idx[i+2]],M)}
  grid(fn,nu,nv,M,o={}){ // fn(u,v)->p ; smooth normals (area weighted); wrapU
   const P=[];for(let j=0;j<=nv;j++)for(let i=0;i<=nu;i++)P.push(fn(i/nu,j/nv));const W=nu+1,N=P.map(()=>[0,0,0]);const I=[];
   for(let j=0;j<nv;j++)for(let i=0;i<nu;i++){const a=j*W+i,b=a+1,c=a+W,d=c+1;const T=(x,y,z)=>{const n=V.cross(V.sub(P[y],P[x]),V.sub(P[z],P[x]));if(V.len(n)<1e-10)return;for(const q of[x,y,z])N[q]=V.add(N[q],n);I.push(x,y,z)};T(a,b,d);T(a,d,c)}
   if(o.wrap)for(let j=0;j<=nv;j++){const a=j*W,b=a+nu,n=V.add(N[a],N[b]);N[a]=N[b]=n}
   if(o.pole)for(const j of[0,nv]){let n=[0,0,0];for(let i=0;i<=nu;i++)n=V.add(n,N[j*W+i]);for(let i=0;i<=nu;i++)N[j*W+i]=n}
   const pos=P.flat(),nor=N.map(V.norm).flat();this.raw(pos,nor,I,M,false);if(o.two)this.raw(pos,nor.map(x=>-x),I,{...M,c:0},true)}
- tube(pts,rad,sides,M,o={}){if((M.c??1)===1&&(Array.isArray(rad)?Math.max(...rad):rad)<.029)M={...M,c:0};const n=o.sub||1;let C=n>1?catmull(pts.map((p,i)=>[...p,Array.isArray(rad)?rad[i]:rad]),n):pts.map((p,i)=>[...p,Array.isArray(rad)?rad[i]:rad]);
+ tube(pts,rad,sides,M,o={}){if((M.c??1)===1&&(Array.isArray(rad)?Math.max(...rad):rad)<.029)M={...M,c:0};const cc=M.c??1;const n=o.sub||1;let C=n>1?catmull(pts.map((p,i)=>[...p,Array.isArray(rad)?rad[i]:rad]),n):pts.map((p,i)=>[...p,Array.isArray(rad)?rad[i]:rad]);
   // hemispherical-ish caps
   if(!o.open){const e=(a,b)=>{const d=V.norm(V.sub(a,b)),r=a[3];return[[...V.add(a,V.mul(d,r*.35)),r*.72],[...V.add(a,V.mul(d,r*.5)),.0001]]};const s=e(C[0],C[1]),t=e(C[C.length-1],C[C.length-2]);C=[s[1],s[0],...C,...t]}
+  if(cc===1||cc===2){const mr=Math.max(...C.map(c=>c[3]));const N=mr<.036?4:mr<.075?6:mr<.13?8:mr<.2?10:14;const K=reduceSpine(C,.028);const F=1/Math.sqrt(Math.sin(Math.PI/N)/(Math.PI/N));const TT=K.map((_,i)=>V.norm(V.sub(K[Math.min(i+1,K.length-1)],K[Math.max(i-1,0)])));let q=V.norm(V.cross(TT[0],Math.abs(TT[0][1])<.9?[0,1,0]:[1,0,0]));const pos=[],idx=[];K.forEach((c,j)=>{q=V.norm(V.sub(q,V.mul(TT[j],V.dot(q,TT[j]))));const w=V.cross(TT[j],q);for(let i=0;i<N;i++){const a=i/N*Math.PI*2,x=Math.cos(a)*c[3]*F*(o.sx||1),y=Math.sin(a)*c[3]*F*(o.sy||1);pos.push(...V.add(c,V.add(V.mul(q,x),V.mul(w,y))))}if(j)for(let i=0;i<N;i++){const a=(j-1)*N+i,b=(j-1)*N+(i+1)%N,d=a+N,e=b+N;idx.push(a,b,e,a,e,d)}});this.cmesh(pos,idx,this.ctype(M),{tube:1});if(cc===2)return;M={...M,c:0}}
   const T=C.map((_,i)=>V.norm(V.sub(C[Math.min(i+1,C.length-1)],C[Math.max(i-1,0)])));let u=V.norm(V.cross(T[0],Math.abs(T[0][1])<.9?[0,1,0]:[1,0,0]));const U=T.map(t=>{u=V.norm(V.sub(u,V.mul(t,V.dot(u,t))));return u});
   this.grid((a,b)=>{const j=Math.round(b*(C.length-1)),t=a*Math.PI*2,c=C[j],x=U[j],y=V.cross(T[j],x);let r=c[3];if(o.shape)r*=o.shape(a,b);return V.add(c,V.add(V.mul(x,Math.cos(t)*r*(o.sx||1)),V.mul(y,Math.sin(t)*r*(o.sy||1))))},sides,C.length-1,M,{wrap:true,pole:!o.open})}
  lathe(prof,sides,M,o={}){this.grid((a,b)=>{const i=Math.round(b*(prof.length-1)),t=-a*Math.PI*2*(o.arc||1);return[Math.cos(t)*prof[i][0],prof[i][1],Math.sin(t)*prof[i][0]]},sides,prof.length-1,M,{wrap:!o.arc})}
  rbox(w,h,d,r,M,o={}){ // rounded box centred on origin (o.base => sits on y=0)
-  const H=[w/2,h/2,d/2];r=Math.min(r,H[0]*.98,H[1]*.98,H[2]*.98);const bs=o.bs||2,ms=o.seg||9,oy=o.base?H[1]:0;
+  const H=[w/2,h/2,d/2];r=Math.min(r,H[0]*.98,H[1]*.98,H[2]*.98);const bs=o.bs||2,ms=o.seg||9,oy=o.base?H[1]:0;{const cc=M.c??1;if(cc===1||cc===2){this.cbox(w,h,d,r,this.ctype(M.f?{...M,...M.f([0,0,0],[0,1,0])}:M),oy);if(cc===2)return;M={...M,c:0}}}
   const line=q=>{const a=[],I=H[q]-r;for(let i=0;i<bs;i++)a.push(-I-r*(1-i/bs));const n=Math.max(1,Math.ceil(2*I/ms));for(let i=0;i<=n;i++)a.push(-I+2*I*i/n);for(let i=1;i<=bs;i++)a.push(I+r*i/bs);return a};const Ls=[line(0),line(1),line(2)];
   for(let ax=0;ax<3;ax++)for(const sg of[-1,1]){if(o.skip&&o.skip.includes((sg<0?'-':'+')+'xyz'[ax]))continue;const u=(ax+1)%3,v=(ax+2)%3,A=Ls[u],B=Ls[v];const pos=[],nor=[],I=[];
    for(const b of B)for(const a of A){const p=[0,0,0];p[ax]=sg*H[ax];p[u]=a;p[v]=b;const q=p.map((x,i)=>clamp(x,-(H[i]-r),H[i]-r));let n=V.norm(V.sub(p,q));let P=V.add(q,V.mul(n,r));P[1]+=oy;if(o.warp){P=o.warp(P)}pos.push(...P);nor.push(...n)}

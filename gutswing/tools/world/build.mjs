@@ -1,19 +1,19 @@
 import fs from 'fs';import crypto from 'crypto';import {Worker} from 'worker_threads';import {MeshoptSimplifier as MS,MeshoptEncoder as ME} from 'meshoptimizer';
-import {Soup,clamp} from './lib.mjs';import * as O from './organic.mjs';import {lamps} from './lights.mjs';
+import {Soup,clamp,fbm} from './lib.mjs';import * as O from './organic.mjs';import {lamps} from './lights.mjs';
 const A='/home/claude/gutswing-next/assets/',Q=process.argv.includes('--fast');await MS.ready;await ME.ready;const T0=Date.now(),log=(...a)=>console.log(((Date.now()-T0)/1000).toFixed(1)+'s',...a);
 const S=new Soup();const mods=[];for(const n of['lobbyprops','forestprops','ward'])if(fs.existsSync(new URL(n+'.mjs',import.meta.url)))mods.push(await import('./'+n+'.mjs'));
 // 1 organic (cached on source hash; material() is excluded so palette tweaks stay fast)
-const H=Q?.19:.125;const src=fs.readFileSync(new URL('organic.mjs',import.meta.url),'utf8');const hash=crypto.createHash('md5').update(src.split('export function material')[0]+src.split('export function buildOrganic')[1]+fs.readFileSync(new URL('lib.mjs',import.meta.url),'utf8').split('// ---- mesh soup')[0]+H).digest('hex').slice(0,10);const cf='/tmp/org_'+hash;let org;
+const H=Q?.19:.125;const src=fs.readFileSync(new URL('organic.mjs',import.meta.url),'utf8');const hash=crypto.createHash('md5').update(src.split('export function material')[0]+src.split('// exact gradient')[1]+fs.readFileSync(new URL('lib.mjs',import.meta.url),'utf8').split('// ---- mesh soup')[0]+H).digest('hex').slice(0,10);const cf='/tmp/org_'+hash;let org;
 if(fs.existsSync(cf)){const b=fs.readFileSync(cf),f=b.buffer.slice(b.byteOffset,b.byteOffset+b.length),h=new Uint32Array(f,0,2);org={pos:new Float32Array(f,8,h[0]*3),nor:new Float32Array(f,8+h[0]*12,h[0]*3),idx:new Uint32Array(f,8+h[0]*24,h[1])}}
-else{const m=O.buildOrganic(H);org={pos:new Float32Array(m.pos),nor:new Float32Array(m.nor),idx:new Uint32Array(m.idx)};fs.writeFileSync(cf,Buffer.concat([Buffer.from(new Uint32Array([m.pos.length/3,m.idx.length]).buffer),Buffer.from(org.pos.buffer),Buffer.from(org.nor.buffer),Buffer.from(org.idx.buffer)]))}
+else{const m=O.buildOrganic(H);O.refine(m,1,2.6,.035);org={pos:new Float32Array(m.pos),nor:new Float32Array(m.nor),idx:new Uint32Array(m.idx)};fs.writeFileSync(cf,Buffer.concat([Buffer.from(new Uint32Array([m.pos.length/3,m.idx.length]).buffer),Buffer.from(org.pos.buffer),Buffer.from(org.nor.buffer),Buffer.from(org.idx.buffer)]))}
 log('organic raw tris',org.idx.length/3);
 const compact=(idx,...arrs)=>{const n=arrs[0][0].length/arrs[0][1],map=new Int32Array(n).fill(-1);let c=0;const I=new Uint32Array(idx.length);for(let i=0;i<idx.length;i++){let v=map[idx[i]];if(v<0)v=map[idx[i]]=c++;I[i]=v}return[I,...arrs.map(([a,s])=>{const o=new a.constructor(c*s);for(let i=0;i<n;i++){const v=map[i];if(v>=0)for(let k=0;k<s;k++)o[v*s+k]=a[i*s+k]}return o})]};
 const [oi,oe]=MS.simplifyWithAttributes(org.idx,org.pos,3,org.nor,3,[.12,.12,.12],null,(Q?220000:520000)*3,.02,['ErrorAbsolute']);log('organic pre-bake',oi.length/3,'err',oe);
-const collO=MS.simplify(org.idx,org.pos,3,56000*3,.064,['ErrorAbsolute','Prune']);log('organic collider',collO[0].length/3,'err',collO[1]);
 const [I0,P0,N0]=compact(oi,[org.pos,3],[org.nor,3]);
 for(let i=0;i<P0.length/3;i++){const p=[P0[i*3],P0[i*3+1],P0[i*3+2]],n=[N0[i*3],N0[i*3+1],N0[i*3+2]];const m=O.material(...p,n);S.v(p,n,m)}for(let i=0;i<I0.length;i+=3)S.tri(I0[i],I0[i+1],I0[i+2],{set:0,c:0});
 for(const t of O.twigs)S.tube(t.p,t.r,5,{set:3,c:0,f:(p,n)=>O.material(...p,n),g:.1},{sub:1});
-const info={signs:[]};for(const m of mods)m.build(S,info);log('soup verts',S.pos.length/3,'tris',S.idx.length/3);
+for(const c of O.chains)if(c.fine)S.tube(c.fine.map(q=>q.slice(0,3)),c.fine.map(q=>q[3]),14,{set:0,c:4,w:[0,0,0,1],g:.3,f:p=>{const v=1+fbm(p[0]*.5,p[1]*.5,p[2]*.5,3)*.28;return{t:[v,v,v]}}});
+const info={signs:[]};for(const m of mods)m.build(S,info);if(process.argv.includes('--col')){const c=await(await import('./collider.mjs')).buildCollider(S,log);log('total',c.ci.length/3);fs.writeFileSync('/tmp/col.json',JSON.stringify({p:c.cp.map(x=>+x.toFixed(4)),i:c.ci,t:c.ct}));process.exit()}log('soup verts',S.pos.length/3,'tris',S.idx.length/3);
 // 2 bake
 const pos=new Float32Array(S.pos),nor=new Float32Array(S.nor),idx=new Uint32Array(S.idx),n=pos.length/3;const oi2=[];for(let i=0;i<idx.length/3;i++)if(S.tcol[i]!==3)oi2.push(idx[i*3],idx[i*3+1],idx[i*3+2]);
 const NW=2,shp=a=>{const s=new a.constructor(new SharedArrayBuffer(a.byteLength));s.set(a);return s};const sp=shp(pos),sn=shp(nor),NR=Q?20:52;
@@ -27,10 +27,10 @@ const cell=(ar,x,y,z)=>ar==='forest'?Math.floor((x+41)/20.6)+'_'+Math.floor((z+1
 const cen=(I,t)=>{let x=0,y=0,z=0;for(let k=0;k<3;k++){const a=I[t+k]*3;x+=pos[a]/3;y+=pos[a+1]/3;z+=pos[a+2]/3}return[x,y,z]};
 const AT=new Float32Array(n*13);for(let i=0;i<n;i++){for(let k=0;k<3;k++){AT[i*13+k]=nor[i*3+k];AT[i*13+3+k]=Math.sqrt(Math.min(4,L[i*6+k]));AT[i*13+6+k]=S.tint[i*3+k]}for(let k=0;k<4;k++)AT[i*13+9+k]=S.w[i*4+k]}
 // simplify jointly per set (no cracks between cells), then split
-const merged=new Map();for(let t=0;t<idx.length/3;t++){if(S.tcol[t]===2)continue;const a=area(...cen(idx,t*3)),s=S.tset[t],kk=s===0?'org|0':s===3?'fine|3':a+'|'+s;if(!merged.has(kk))merged.set(kk,[]);merged.get(kk).push(idx[t*3],idx[t*3+1],idx[t*3+2])}
+const merged=new Map();for(let t=0;t<idx.length/3;t++){if(S.tcol[t]===2)continue;const a=area(...cen(idx,t*3)),s=S.tset[t],kk=S.tcol[t]===4?'bone|0':s===0?'org|0':s===3?'fine|3':a+'|'+s;if(!merged.has(kk))merged.set(kk,[]);merged.get(kk).push(idx[t*3],idx[t*3+1],idx[t*3+2])}
 const chunks=[];let tot=0;const stats={};
-for(const[kk,vs]of merged){const all=new Uint32Array(vs);const tg={'org|0':Q?120000:172000,'ward|1':50000,'ward|2':90000,'fine|3':78000,'lobby|2':40000,'forest|2':16000}[kk]??all.length/3;const W=[.10,.10,.10,.30,.30,.30,.10,.10,.10,.05,.05,.05,.05];
- const[si,e]=MS.simplifyWithAttributes(all,pos,3,AT,13,W,null,Math.min(all.length,Math.floor(tg)*3),kk==='org|0'?.06:kk==='ward|1'?.03:kk==='fine|3'?.024:kk==='ward|2'?.04:.012,['ErrorAbsolute']);log('simplify',kk,all.length/3,'->',si.length/3,'err',e.toFixed(4));
+for(const[kk,vs]of merged){const all=new Uint32Array(vs);const tg={'org|0':Q?110000:146000,'bone|0':9000,'ward|1':50000,'ward|2':90000,'fine|3':78000,'lobby|2':40000,'forest|2':16000}[kk]??all.length/3;const W=[.10,.10,.10,.30,.30,.30,.10,.10,.10,.05,.05,.05,.05];
+ if(kk==='org|0')for(let k=9;k<13;k++)W[k]=.16;const[si,e]=MS.simplifyWithAttributes(all,pos,3,AT,13,W,null,Math.min(all.length,Math.floor(tg)*3),kk==='org|0'?.06:kk==='bone|0'?.006:kk==='ward|1'?.03:kk==='fine|3'?.024:kk==='ward|2'?.04:.012,['ErrorAbsolute']);log('simplify',kk,all.length/3,'->',si.length/3,'err',e.toFixed(4));
  const g=new Map();for(let t=0;t<si.length;t+=3){const c=cen(si,t),ar=area(...c),key=ar+'|'+cell(ar,...c)+'|'+(kk.split('|')[1]%3);if(!g.has(key))g.set(key,[]);g.get(key).push(si[t],si[t+1],si[t+2])}for(const[k,v]of g){const c=chunks.find(c=>c[0]===k);if(c)for(const q of v)c[1].push(q);else chunks.push([k,v])}}
 const bufs=[];let off=0;const head=[];const push=b=>{const o=off;bufs.push(Buffer.from(b));off+=b.length;const pad=(4-off%4)%4;if(pad){bufs.push(Buffer.alloc(pad));off+=pad}return[o,b.length]};
 for(const[k,v]of chunks){const[a,c,s]=k.split('|');const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(const i of v)for(let q=0;q<3;q++){mn[q]=Math.min(mn[q],pos[i*3+q]);mx[q]=Math.max(mx[q],pos[i*3+q])}
@@ -41,11 +41,7 @@ for(const[k,v]of chunks){const[a,c,s]=k.split('|');const mn=[1e9,1e9,1e9],mx=[-1
  head.push({a,c,s:+s,C,nv,ni:I.length,v:push(ME.encodeVertexBuffer(new Uint8Array(buf),nv,28)),i:push(ME.encodeIndexBuffer(new Uint8Array(new Uint16Array(I).buffer),I.length,2))});stats[a]??={draws:0,tris:0};stats[a].draws++;stats[a].tris+=I.length/3;tot+=I.length/3}
 log(JSON.stringify(stats),'total',tot);
 // 4 collider
-const cp=[],ci=[],ct=[];const TY=['bark','concrete','bone','metal','meat','ice','wood','dirt'];
-{const[I,P]=compact(collO[0],[org.pos,3]);for(const q of P)cp.push(q);for(let t=0;t<I.length;t+=3){ci.push(I[t],I[t+1],I[t+2]);const g=k=>[P[I[t+k]*3],P[I[t+k]*3+1],P[I[t+k]*3+2]],a=g(0),b=g(1),c=g(2),e1=b.map((q,i)=>q-a[i]),e2=c.map((q,i)=>q-a[i]);const nn=[e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]],l=Math.hypot(...nn)||1;const w=O.material(...a.map((q,i)=>(q+b[i]+c[i])/3),nn.map(q=>q/l)).w;ct.push([0,7,1,2][w.indexOf(Math.max(...w))])}}
-{const map=new Map(),P=[],I=[];for(let t=0;t<idx.length/3;t++){if(S.tcol[t]!==1&&S.tcol[t]!==2)continue;const q=[];for(let k=0;k<3;k++){const a=idx[t*3+k]*3,key=Math.round(pos[a]*500)+','+Math.round(pos[a+1]*500)+','+Math.round(pos[a+2]*500);let v=map.get(key);if(v===undefined){v=P.length/3;map.set(key,v);P.push(pos[a],pos[a+1],pos[a+2])}q.push(v)}if(q[0]===q[1]||q[1]===q[2]||q[0]===q[2])continue;
-  const a0=idx[t*3],set=S.tset[t],w=S.w.slice(a0*4,a0*4+4),m=w.indexOf(Math.max(...w));const y=set===1?[1,1,1,3][m]:set===0||set===3?[0,7,1,2][m]:[6,3,1,4][m];(I[y]??=[]).push(...q)}
- const PP=new Float32Array(P);for(let y=0;y<8;y++)if(I[y]){const[s]=MS.simplify(new Uint32Array(I[y]),PP,3,0,({1:.034,6:.014,3:.022})[y]??.03,['ErrorAbsolute','Prune']);const[J,Q2]=compact(s,[PP,3]);const b=cp.length/3;for(const q of Q2)cp.push(q);for(let t=0;t<J.length;t+=3){ci.push(J[t]+b,J[t+1]+b,J[t+2]+b);ct.push(y)}log('collider',TY[y],I[y].length/3,'->',J.length/3)}}
+const TY=['bark','concrete','bone','metal','meat','ice','wood','dirt'];const{cp,ci,ct}=await (await import('./collider.mjs')).buildCollider(S,log);
 // invisible canyon fence + lid (inward facing) and stump sky-hole lid
 {const N=96,ring=[];for(let i=0;i<N;i++){const a=i/N*Math.PI*2;let r=20;while(O.boundary(O.FC[0]+Math.cos(a)*r,O.FC[1]+Math.sin(a)*r)>-1.3&&r<60)r+=.1;ring.push([O.FC[0]+Math.cos(a)*r,O.FC[1]+Math.sin(a)*r])}const b=cp.length/3,top=26;for(const[x,z]of ring)cp.push(x,11,z,x,top,z);cp.push(O.FC[0],top,O.FC[1]);const c=cp.length/3-1;for(let i=0;i<N;i++){const j=(i+1)%N,a=b+i*2,d=b+j*2;ci.push(a,d,d+1,a,d+1,a+1);ct.push(5,5);ci.push(a+1,d+1,c);ct.push(5)}
  const k=cp.length/3;for(const[x,z]of[[-3,-3],[3,-3],[3,3],[-3,3]])cp.push(x,15.4,z);ci.push(k,k+1,k+2,k,k+2,k+3);ct.push(5,5)}

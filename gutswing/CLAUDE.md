@@ -7,3 +7,7 @@
 - Models are sculpted in code (tools/chars, tools/world), not Blender. They are stand-ins until real artists replace them before a store release.
 - Store build: Feral gore is likely to break Meta's content rules (dismemberment); default to Goo/Bloody there. Real Meta usernames need the native Platform SDK.
 - Tests: tools/testA, tools/testNet (paths assume /home/claude/gutswing-tools and the site at /home/claude/bigmoneyyt.github.io).
+- Movement (r/4 on): friction 0.6 on head+body, physics in fixed 0.02 s steps with Unity-style interpolation, hand offset zero. Check any change with tools/testA/parity.mjs (target: within 1%).
+- Monsters (monster-list.js, monster.js) are pose-driven like apes. NPC monsters live only in the maps, never in the Stump; none exist while a player is the monster; Casual has no ape bots. Nothing in the game has legs (user's rule).
+- After any world rebuild run tools/testC/mouth.mjs and leak.mjs (a hole once opened by the ward tunnel).
+- Audio nodes must use ctx.sampleRate (Quest is 48000 Hz). tools/testA/audio_vr.py checks this.

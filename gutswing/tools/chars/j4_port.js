@@ -1,0 +1,8 @@
+const MO=await import('/bigmoneyyt.github.io/gutswing/r/4/js/monster.js'); await MO.loadMonster(); const out=[]; R.toneMappingExposure=1.05;
+const P={choirmaw:{pose:'claws',cam:[.62,.90,-1.72],t:[.05,.76,-.05],f:42,key:[0xdfe8cf,3.4,[-1.6,2.4,-1.5]],rim:[0xb01a14,5.5,[1.6,1.2,1.8]],hemi:[0x51665a,0x1c1210,.55],bg:0x0a0d0b,m:.75,yaw:8,pitch:-6},
+ knucklewright:{pose:'maul',cam:[-.52,.70,-1.95],t:[-.02,.66,-.05],f:37,key:[0xffd9a6,3.6,[1.9,2.0,-1.2]],rim:[0x5f86a8,5.0,[-1.6,1.8,1.7]],hemi:[0x6a6f76,0x2a1f15,1.0],bg:0x0b0a09,m:.8,yaw:-14,pitch:-4},
+ tallow:{pose:'beg',cam:[.45,.96,-1.72],t:[0,.87,0],f:43,key:[0xffd6a0,1.1,[-1.2,2.2,-1.4]],rim:[0x3f5f8a,3.6,[1.4,1.4,1.8]],hemi:[0x2c3340,0x140c08,.45],bg:0x080706,m:.7,yaw:10,pitch:-3}};
+Object.assign(POSES,{claws:{l:[[-.30,.52,-.42],[.1,.5,-1],[.2,-.3,-1]],r:[[.33,.80,-.40],[-.05,1,-.35],[-.1,-.2,-1]],f:[.35,.35,.3]},maul:{l:[[-.32,.40,-.40],[.15,.1,-1],[0,-1,0]],r:[[.30,.55,-.46],[-.3,.8,-.5],[-.1,-.4,-1]],f:[.5,.5,.5]},beg:{l:[[-.30,.62,-.42],[.1,1,-.35],[.15,.0,-1]],r:[[.30,.52,-.42],[-.15,.9,-.6],[-.1,-.2,-1]],f:[.3,.35,.3]}});
+for(const k in P){ const p=P[k],s=new THREE.Scene(); s.background=new THREE.Color(p.bg); s.fog=new THREE.Fog(p.bg,1.6,3.6); const L=(q)=>{const d=new THREE.DirectionalLight(q[0],q[1]); d.position.set(...q[2]); s.add(d);}; L(p.key); L(p.rim); s.add(new THREE.HemisphereLight(...p.hemi));
+ const b=MO.createMonsterBody(k); s.add(b.group); b.setMouth(p.m); setPose(b,p.pose,{hy:.95,yaw:p.yaw,pitch:p.pitch}); b.state.want=0; b.setBlood({choirmaw:.24,knucklewright:.10,tallow:0}[k]); setPose(b,p.pose,{hy:.95,yaw:p.yaw,pitch:p.pitch}); b.state.want=0; out.push(shoot(s,cam(p.cam,p.t,p.f),1024,1280)); b.dispose(); }
+return out;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as APE from '/bigmoneyyt.github.io/gutswing/js/ape.js';
+import * as APE from '/bigmoneyyt.github.io/gutswing/r/4/js/ape.js';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const R=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true,preserveDrawingBuffer:true}); R.toneMapping=THREE.ACESFilmicToneMapping; R.toneMappingExposure=1.0;
 window.THREE=THREE; window.APE=APE; window.R=R;
@@ -11,6 +11,8 @@ const H=(side,p,f,n)=>({pos:V(...p),quat:grip(new THREE.Quaternion(),side,V(...f
 export const POSES={ // head at y 1.05; [palm pos, finger dir, palm normal]
   low:{l:[[-.34,.05,-.26],[-.15,0,-1],[0,-1,0]],r:[[.34,.05,-.26],[.15,0,-1],[0,-1,0]]},
   lowrun:{l:[[-.30,.05,-.48],[-.1,0,-1],[0,-1,0]],r:[[.36,.05,.12],[.1,0,-1],[0,-1,0]],pitch:-6},
+  stand:{l:[[-.34,.05,-.20],[-.15,0,-1],[0,-1,0]],r:[[.34,.05,-.20],[.15,0,-1],[0,-1,0]]},
+  dash:{l:[[-.30,.05,-.46],[-.1,0,-1],[0,-1,0]],r:[[.42,.24,.30],[.1,-.7,-.5],[0,-.5,.7]],pitch:-6},
   idle:{l:[[-.36,.05,-.22],[-.1,-.1,-1],[0,-1,0]],r:[[.36,.05,-.22],[.1,-.1,-1],[0,-1,0]]},
   run:{l:[[-.34,.05,-.42],[-.1,0,-1],[0,-1,0]],r:[[.42,.28,.28],[.1,-.6,-.6],[0,-.6,.6]],pitch:-8},
   climb:{l:[[-.26,1.42,-.46],[0,1,-.1],[0,.1,-1]],r:[[.30,.95,-.52],[0,1,-.1],[0,0,-1]],pitch:18},

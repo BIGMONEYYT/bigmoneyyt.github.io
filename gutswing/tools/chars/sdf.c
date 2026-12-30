@@ -101,10 +101,10 @@ void grid(const Prim*P,int n,const float*o,float h,int nx,int ny,int nz,float*ou
 }
 // ---- detail height (metres). fur by line convolution along the flow direction
 static float lic(V p,V f,float w,float L,int N,V off){ float s=0,wt=0; for(int i=0;i<N;i++){float t=(i+.5f)/N-.5f; float g=1-4*t*t*.8f; s+=g*noise(add(mul(add(p,mul(f,t*L)),1/w),off));wt+=g;} return s/wt*sqrtf(N*.45f);}
-typedef struct{float clump,strand,skin;}Det;
+typedef struct{float clump,strand,skin,crack;}Det; // m[13]>0: cracked callus / chalk bone depth, m[13]<0: smooth wax runs
 static float clumph(V p,V f,float ls){ V w=v(noise(mul(p,14)),noise(add(mul(p,14),v(31,7,3))),noise(add(mul(p,14),v(5,77,13)))); V q=add(p,mul(w,.012f)); return lic(q,f,.019f*ls,.11f*ls,9,v(3,1,7)); }
 static float detail(V p,const float*m,V f,float lod,Det*D){
-  float h=0; D->clump=D->strand=D->skin=0;
+  float h=0; D->clump=D->strand=D->skin=D->crack=0;
   if(m[5]>.02f){ float ls=m[12]>0?m[12]:1; 
     float c=clumph(p,f,ls); V w=v(noise(mul(p,55)),noise(add(mul(p,55),v(31,7,3))),noise(add(mul(p,55),v(5,77,13)))); V q=add(p,mul(w,.004f));
     float m2=lic(q,f,.0075f*ls,.055f*ls,9,v(11,5,2)); float s=lic(add(p,mul(w,.0015f)),f,.0026f*(.6f+.4f*ls),.03f*ls,11,v(1,8,4));
@@ -113,6 +113,10 @@ static float detail(V p,const float*m,V f,float lod,Det*D){
   if(m[9]>.01f){ float f2,f1=worley(add(mul(p,170),mul(v(noise(mul(p,90)),noise(add(mul(p,90),v(9,9,9))),0),.8f)),&f2); float cr=sst(0,.32f,f2-f1); float b=fbm(mul(p,38),4); 
     float g2,g1=worley(add(mul(p,55),v(3*b,2*b,4*b)),&g2); float cr2=sst(0,.22f,g2-g1);
     D->skin=.5f*cr+.3f*cr2+.2f; h+=m[9]*(.00028f*cr+.00030f*cr2*(.5f+b)+.0018f*b); }
+  if(m[13]>.01f){ V w=v(fbm(mul(p,9),3),fbm(add(mul(p,9),v(4,8,2)),3),fbm(add(mul(p,9),v(9,1,6)),3)); float f2,f1=worley(add(mul(p,17),mul(w,2.4f)),&f2); float a=(1-sst(.0f,.09f+.07f*noise(mul(p,30)),f2-f1))*sst(-.42f,.18f,fbm(add(mul(p,8),v(2,5,1)),3)+.25f*w.y);
+    float g2,g1=worley(add(mul(p,52),mul(w,2.6f)),&g2); float b=(1-sst(.0f,.09f,g2-g1))*sst(-.15f,.35f,w.x+.3f*a); float pit=sst(.12f,.45f,fbm(mul(p,95),3)); D->crack=clampf(a+.7f*b,0,1); h-=m[13]*(.0034f*a+.0013f*b+.0011f*pit); h+=m[13]*.0022f*fbm(mul(p,26),3); }
+  else if(m[13]<-.01f){ // wax: soft vertical runs and pocks
+    float r=lic(add(p,v(.006f*noise(mul(p,12)),0,.006f*noise(add(mul(p,12),v(7,3,1))))),f,.013f,.11f,9,v(2,9,4)); float r2=lic(p,f,.005f,.05f,9,v(12,4,1)); D->skin=.5f+.5f*clampf(r,-1,1); h+=-m[13]*(.0030f*r+.0007f*r2+.0010f*fbm(mul(p,40),3)); }
   return h;
 }
 static V tang(V f,V n){ V t=sub(f,mul(n,dot(f,n))); float l=len(t); if(l<.05f){t=cross(n,fabsf(n.y)<.9f?v(0,1,0):v(1,0,0));l=len(t);} return mul(t,1/l);}
@@ -133,16 +137,20 @@ void aobake(const Prim*P,int n,const float*pts,const float*nor,int N,float*out){
   #pragma omp parallel for schedule(dynamic,128)
   for(int i=0;i<N;i++) out[i]=ao(P,n,v(pts[3*i],pts[3*i+1],pts[3*i+2]),v(nor[3*i],nor[3*i+1],nor[3*i+2]),i);
 }
+// charcoal that is still burning underneath: glow lives only in the cracks
+static float ember(const float*m,const Det*D,V p,float*rgb){ if(m[13]<.01f||m[10]<.01f) return m[10]; float e=D->crack*D->crack*sst(-.12f,.30f,fbm(add(mul(p,17),v(6,2,5)),3)); rgb[0]+=(1.f-rgb[0])*e; rgb[1]+=(.22f-rgb[1])*e; rgb[2]+=(.015f-rgb[2])*e; return m[10]*e; }
 static void shade(const float*m,const Det*D,V p,V g,float*rgb){
   // artist colour pass: hide gets luminance only (tinted at runtime), skin gets mottling
   float l=1; float big=fbm(mul(p,9),4), mid=fbm(add(mul(p,45),v(5,2,9)),3);
   float fur=clampf(m[5],0,1);
   l*=1+fur*(.30f*(D->clump-.35f)+.26f*D->strand)+(1-fur)*.16f*(D->skin-.6f);
   l*=1+.28f*big+.12f*mid;
-  l=clampf(l,.25f,1.9f);
+  if(m[13]>.01f){ l*=1-.62f*D->crack; l*=1-.35f*sst(.05f,.45f,fbm(add(mul(p,16),v(1,7,3)),4)); l*=1.12f-.55f*sst(-.10f,.38f,fbm(add(mul(p,5.5f),v(8,3,5)),4)); }
+  l=clampf(l,.22f,1.9f);
   float skin=(1-m[3]); float red=skin*clampf(.5f+1.2f*big,0,1);
   if(m[9]>1.2f&&m[5]<.1f){ float g2,g1=worley(add(mul(p,11),mul(v(big,mid,-big),1.3f)),&g2); float ve=1-sst(0,.055f,g2-g1); float blot=sst(-.05f,.45f,fbm(add(mul(p,5.5f),v(3,8,1)),4)); l*=(1-.45f*blot)*(1-.38f*ve); red+=.8f*ve; }
-  rgb[0]=m[0]*l*(1+.10f*red); rgb[1]=m[1]*l*(1-.05f*red); rgb[2]=m[2]*l*(1+.02f*red);
+  if(m[10]>.4f&&m[13]<.01f) l=1; float yl=0; if(m[13]<-.01f){ float st=lic(add(p,v(.02f*noise(mul(p,8)),0,0)),v(0,-1,0),.030f,.22f,9,v(6,6,1)); yl=clampf(.45f*sst(-.2f,1.1f,st)+.55f*sst(-.10f,.42f,fbm(add(mul(p,7),v(2,9,4)),4)),0,1); l*=(1.06f-.30f*yl)*(.80f+.34f*D->skin); }
+  rgb[0]=m[0]*l*(1+.10f*red); rgb[1]=m[1]*l*(1-.05f*red); rgb[2]=m[2]*l*(1+.02f*red); rgb[1]*=1-.16f*yl; rgb[2]*=1-.52f*yl;
 }
 // full texel bake: in pos,(smooth) normal ; out rgb, normal, mask(hide,rough,flesh,glow)
 void bake(const Prim*P,int n,const float*M,const float*pts,const float*nrmi,int N,float*rgb,float*on,float*msk,float*ppos,float dscale){
@@ -155,8 +163,8 @@ void bake(const Prim*P,int n,const float*M,const float*pts,const float*nrmi,int 
     V nn=nrm(sub(g,add(mul(f,dscale*clampf((h1-h0)/e,-1.6f,1.6f)),mul(b,dscale*clampf((h2-h0)/e,-1.6f,1.6f)))));
     if(M[3]>.9f&&m[3]>.01f&&m[3]<.99f){ // crisp hairline: strands decide who owns the texel, never a blurry fade
       float a=m[3],b2=clampf((a-.5f)*2.2f+.5f+.95f*D.strand+.35f*(D.clump-.4f),0,1); for(int c=0;c<3;c++){float sk=a<.93f?clampf((m[c]-M[c]*a)/(1-a),.03f,.4f):m[c]*.4f; m[c]=sk+(M[c]-sk)*b2;} m[3]=b2; }
-    shade(m,&D,p,g,rgb+3*i); on[3*i]=nn.x;on[3*i+1]=nn.y;on[3*i+2]=nn.z;
-    msk[4*i]=clampf(m[3],0,1);msk[4*i+1]=clampf(m[4]-.12f*D.skin*(1-m[3]),0,1);msk[4*i+2]=clampf(m[11],0,1);msk[4*i+3]=clampf(m[10],0,1);
+    shade(m,&D,p,g,rgb+3*i); float gl=ember(m,&D,p,rgb+3*i); on[3*i]=nn.x;on[3*i+1]=nn.y;on[3*i+2]=nn.z;
+    msk[4*i]=clampf(m[3],0,1);msk[4*i+1]=clampf(m[4]-.12f*D.skin*(1-m[3]),0,1);msk[4*i+2]=clampf(m[11],0,1);msk[4*i+3]=clampf(gl,0,1);
     ppos[3*i]=p.x;ppos[3*i+1]=p.y;ppos[3*i+2]=p.z; }
 }
 // sculpt preview: raymarch with key/fill/rim
@@ -170,11 +178,11 @@ void render(const Prim*P,int n,const float*M,const float*eye,const float*tgt,flo
     if(hit){ V g=grad(P,n,p,.0008f); float m[NM];ev(P,n,M,p,m); V f=tang(v(m[6],m[7],m[8]),g),b=cross(g,f);Det D,D2;float e=.0007f;
       float h0=detail(p,m,f,0,&D),h1=detail(add(p,mul(f,e)),m,f,0,&D2),h2=detail(add(p,mul(b,e)),m,f,0,&D2);
       V nn=clay==1?g:nrm(sub(g,add(mul(f,clampf((h1-h0)/e,-1.6f,1.6f)),mul(b,clampf((h2-h0)/e,-1.6f,1.6f)))));
-      float a=ao(P,n,p,g,0); float al[3]; shade(m,&D,p,g,al); for(int k=0;k<3;k++)al[k]*=1+(tint[k]-1)*m[3]; if(clay)al[0]=al[1]=al[2]=.55f;
+      float a=ao(P,n,p,g,0); float al[3]; shade(m,&D,p,g,al); float gl=ember(m,&D,p,al); for(int k=0;k<3;k++)al[k]*=1+(tint[k]-1)*m[3]; if(clay)al[0]=al[1]=al[2]=.55f;
       float sh=1; for(float s=.01f;s<.6f;){float q=ev(P,n,0,add(add(p,mul(g,.003f)),mul(L,s)),0);sh=fminf(sh,clampf(.5f+9*q/s,0,1));if(sh<.01f)break;s+=clampf(q,.008f,.06f);}
       float nl=fmaxf(dot(nn,L),0)*sh, rl=powf(clampf(1+dot(nn,d),0,1),3)*fmaxf(0,.35f+.65f*dot(nn,R2)); V hv=nrm(sub(L,d)); float ro=m[4]; float sp=powf(fmaxf(dot(nn,hv),0),4+90*(1-ro)*(1-ro))*(.05f+.7f*(1-ro)*(1-ro))*sh;
       float am=a*(.30f+.16f*nn.y); float lc[3]={1.9f,1.75f,1.5f},ac[3]={.85f,.95f,1.15f};
-      for(int k=0;k<3;k++)c[k]=al[k]*(nl*lc[k]+am*ac[k]*1.3f+rl*.8f*a)+sp*1.4f+al[k]*m[10]*3; }
+      for(int k=0;k<3;k++)c[k]=al[k]*(nl*lc[k]+am*ac[k]*1.3f+rl*.8f*a)+sp*1.4f+al[k]*gl*3; }
     for(int k=0;k<3;k++){float q=c[k];q=q*(2.51f*q+.03f)/(q*(2.43f*q+.59f)+.14f);if(!hit)q=c[k]*.8f;out[3*(y*W+x)+k]=(uint8_t)(255*clampf(powf(clampf(q,0,1),1/2.2f),0,1));} }
 }
 void evalpts(const Prim*P,int n,const float*M,const float*pts,int N,float*d,float*mat){

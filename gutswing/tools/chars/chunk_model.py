@@ -1,20 +1,47 @@
 from ape_model import *
-from build_ape import *
+from pipe import *
+OUT='/home/claude/bigmoneyyt.github.io/gutswing/r/4/assets'
 def base(): m=Model(); mats(m); return m
-def arm_c():
-    """forearm and hand, torn off below the elbow"""
-    m=base(); E,W=J['elbow'],J['wrist'];A=nrm(W-E); m.begin(); arm(m); h=len(m.P); hand(m); m.scale(h,PALM,HANDK); m.plane(E+A*.09,A,'meat',k=.006,op='s',mk=2); m.end(k=0)
-    c=E+A*.09; x=nrm(np.cross(A,V(0,0,1)));y=np.cross(A,x); rng=np.random.RandomState(1)
-    m.begin(); m.ell(c+A*.01,(.050,.030,.050),'meat',k=.01,R=basis(y=A,x=x))
-    for i in range(9): a=i*.7; d=x*np.cos(a)+y*np.sin(a); m.tube(c+d*.045+A*.02,c+d*.055-A*.02,c+d*rng.uniform(.035,.07)-A*(.03+.04*rng.rand()),.018,.012,.002,('flesh','meat','fat')[i%3],k=.010)
-    m.end(k=.004)
-    for s in(1,-1): m.cone(c+x*s*.019+A*.02,c+x*s*.021-A*(.075+.02*s),.0145,.0125,'bone',k=.003); m.cone(c+x*s*.021-A*(.07+.02*s),c+x*s*.030-A*(.105+.02*s),.0110,.001,'bone',k=.004)
+def forearm(m,g,armf,handf,tk=1.,cut=.09,stump=('meat','flesh','fat'),bone='bone'):
+    """forearm and hand of any creature, torn off below the elbow"""
+    E,W,A=g.E,g.W,g.A; m.begin(); armf(m); handf(m); m.plane(E+A*cut,A,stump[0],k=.006,op='s',mk=2); m.end(k=0)
+    c=E+A*cut; x=nrm(np.cross(A,V(0,0,1)));y=np.cross(A,x); rng=np.random.RandomState(1)
+    m.begin(); m.ell(c+A*.01,(.050*tk,.030,.050*tk),stump[0],k=.01,R=basis(y=A,x=x))
+    for i in range(9): a=i*.7; d=x*np.cos(a)+y*np.sin(a); m.tube(c+d*.045*tk+A*.02,c+d*.055*tk-A*.02,c+d*rng.uniform(.035,.07)*tk-A*(.03+.04*rng.rand()),.018*tk,.012*tk,.002,stump[i%3 if i%3 else 1],k=.010)
+    m.end(k=.004); q=min(1.,tk)
+    for s in(1,-1): m.cone(c+x*s*.019*q+A*.02,c+x*s*.021*q-A*(.075+.02*s),.0145*q,.0125*q,bone,k=.003); m.cone(c+x*s*.021*q-A*(.07+.02*s),c+x*s*.030*q-A*(.105+.02*s),.0110*q,.001,bone,k=.004)
     return m
-def leg_c():
-    m=base(); T,K,A_=J['thigh'],J['knee'],J['ankle']; m.begin(); leg(m); d=nrm(K-T); c=T+(K-T)*.42; m.plane(c,d,'meat',k=.006,op='s',mk=2); m.end(k=0); x=nrm(np.cross(d,V(0,1,0)));y=np.cross(d,x); rng=np.random.RandomState(2)
-    m.begin(); m.ell(c+d*.01,(.060,.03,.060),'meat',k=.01,R=basis(y=d,x=x))
-    for i in range(9): a=i*.7; e=x*np.cos(a)+y*np.sin(a); m.tube(c+e*.055+d*.02,c+e*.066-d*.015,c+e*rng.uniform(.045,.085)-d*(.02+.045*rng.rand()),.020,.013,.002,('flesh','meat','fat')[i%3],k=.010)
-    m.end(k=.004); m.cone(c+d*.03,c-d*.07,.021,.019,'bone',k=.003); m.cone(c-d*.065,c-d*.115+x*.01,.016,.001,'bone',k=.005); m.cone(c-d*.065+y*.008,c-d*.09+y*.014,.009,.001,'bone',k=.005); return m
+def arm_c():
+    def hd(m): h=len(m.P); hand(m); m.scale(h,PALM,HANDK)
+    return forearm(base(),RG,arm,hd)
+import mon_choir as MC,mon_knuckle as MK,mon_tallow as MT
+def mb(M): m=Model(); M.mats(m); return m
+def carm_c(): return forearm(mb(MC),MC.RG,MC.arm,MC.hand,.62,.12)
+def maul_c(): return forearm(mb(MK),MK.RG,MK.arm,MK.hand,1.45,.13)
+def warm_c(): return forearm(mb(MT),MT.RG,MT.arm,MT.hand,1.15,.10,('meat','flesh','fat'))
+def gate_c():
+    """half of the choirmaw's rib gate, ripped off its hinge"""
+    m=MC.door(); m.begin(); rng=np.random.RandomState(3)
+    for i in range(8): y=-.15-.033*i; b=V(.115-.002*(i-3)**2,y,.080); m.tube(b,b+V(.01,.0,.035),b+V(rng.uniform(-.02,.03),rng.uniform(-.03,.01),.045+.045*rng.rand()),.018,.012,.002,('flesh','meat','sinew')[i%3],k=.010)
+    m.end(k=.006); return m
+def cskull_c():
+    m=mb(MC); m.begin(); MC.headm(m); m.end(k=0); h=MC.J['head']; m.begin(); c=h+V(0,-.045,.075); m.ell(c,(.040,.030,.044),'meat',k=.01)
+    for i in range(7): a=i*.9; d=V(np.cos(a),0,np.sin(a)); m.tube(c+d*.030,c+d*.036-V(0,.03,0),c+d*.02-V(0,.05+.012*(i%3),0),.013,.009,.002,('flesh','meat','sinew')[i%3],k=.008)
+    m.ell(c-V(0,.035,0),(.018,.026,.018),'bone',k=.004); m.end(k=.006); return m
+def slab_c():
+    """a cobble of callus with the raw side showing"""
+    m=mb(MK); m.begin(); m.ell((0,.006,0),(.090,.034,.074),'callus',k=.02); rng=np.random.RandomState(4)
+    for i in range(6): a=i*1.05; m.ell((.052*np.cos(a),.022,.042*np.sin(a)),(.036,.022,.032),'callus',k=.016)
+    m.cone((-.03,.034,.0),(.012,.066,.008),.020,.006,'chalk',k=.012); m.ell((0,-.018,0),(.078,.018,.062),'meat',k=.010); m.ell((.02,-.026,.01),(.040,.014,.034),'flesh',k=.010)
+    for i in range(6): a=i*1.05+.3; d=V(np.cos(a),0,np.sin(a)*.8); m.tube(d*.06+V(0,-.015,0),d*.082+V(0,-.020,0),d*(.098+.02*rng.rand())+V(0,-.034,0),.013,.009,.002,('meat','sinew')[i%2],k=.010)
+    m.end(k=0); return m
+def wlump_c():
+    """a slumped lump of wax, runs and all"""
+    m=mb(MT); m.begin(); m.ell((0,0,0),(.066,.056,.056),'wax',k=.02); m.ell((.034,.030,.010),(.044,.036,.040),'wax',k=.026); m.ell((-.036,-.012,-.008),(.040,.040,.042),'waxd',k=.026); rng=np.random.RandomState(5)
+    for i in range(9): a=i/9*2*np.pi; b=a+.7; h=lambda u:V(.066*np.cos(u),.012+.006*np.sin(3*u),.056*np.sin(u)); m.cone(h(a),h(b),.0145,.0145,'waxl',k=.012); MT.run(m,h(a),.034+.050*rng.rand(),.0115,'waxl',V(.010*np.cos(a),0,.010*np.sin(a)),k=.012)
+    m.ell((0,.052,0),(.030,.018,.028),'meat',k=.010); m.end(k=0); return m
+def wskull_c():
+    m=mb(MT); m.begin(); MT.head(m); m.plane((0,-.085,.03),V(0,1,.25),'meat',k=.010,op='s',mk=2); m.end(k=0); return m
 def ribs_c():
     m=base(); m.begin(); m.ell((.0,0,.02),(.060,.120,.030),'meat',k=.02); m.ell((.03,-.01,.035),(.07,.10,.022),'flesh',k=.02)
     f=m.flow('fur',(0,-1,0)); m.ell((.02,.0,.062),(.075,.105,.018),f,k=.014,mk=2); 
@@ -50,14 +77,18 @@ def meat_c():
     m.end(k=.0); m.cone((-.02,.0,-.01),(.055,.075,.012),.0145,.0135,'bone',k=.003); m.cone((.052,.072,.011),(.078,.105,.012),.011,.001,'bone',k=.005); return m
 def eye_c():
     m=base(); m.ell((0,0,0),.026,'eyew',k=0); m.ell((0,0,-.0145),(.0165,.0165,.0125),'iris',k=0); m.ell((0,0,-.0228),(.0075,.0082,.0045),'pupil',k=0); m.tube((0,0,.020),(.006,-.006,.050),(-.014,.010,.085),.0095,.0060,.0035,'flesh',k=.008); m.tube((.008,.006,.016),(.016,.010,.04),(.030,-.006,.055),.005,.004,.0015,'sinew',k=.006); return m
-CH=dict(arm=(arm_c,1500),leg=(leg_c,1100),ribs=(ribs_c,1100),spine=(spine_c,1200),jaw=(jaw_c,1000),organ=(organ_c,700),gut=(gut_c,900),meat=(meat_c,700),eye=(eye_c,300))
-BB=dict(arm=((.40,-1.15,-.35),(.95,-.42,.25)),leg=((-.05,-1.03,-.33),(.42,-.55,.20)),ribs=((-.12,-.18,-.14),(.25,.18,.14)),spine=((-.13,-.27,-.1),(.13,.2,.13)),jaw=((-.13,-.13,-.18),(.13,.09,.14)),organ=((-.12,-.12,-.1),(.13,.17,.1)),gut=((-.17,-.09,-.13),(.25,.12,.13)),meat=((-.16,-.1,-.15),(.16,.15,.15)),eye=((-.06,-.06,-.06),(.06,.06,.12)))
+CH=dict(arm=(arm_c,1500),ribs=(ribs_c,1100),spine=(spine_c,1200),jaw=(jaw_c,1000),organ=(organ_c,700),gut=(gut_c,900),meat=(meat_c,700),eye=(eye_c,300),carm=(carm_c,1300),gate=(gate_c,1500),cskull=(cskull_c,1300),maul=(maul_c,1700),slab=(slab_c,700),warm=(warm_c,1600),wlump=(wlump_c,900),wskull=(wskull_c,1500))
+def bbox(g,p=.16): q=np.array([g.E,g.W,g.H(.18,0,0)]); return q.min(0)-p,q.max(0)+p
+BB=dict(arm=bbox(RG),carm=bbox(MC.RG),maul=bbox(MK.RG,.22),warm=bbox(MT.RG),ribs=((-.12,-.18,-.14),(.25,.18,.14)),spine=((-.13,-.27,-.1),(.13,.2,.13)),jaw=((-.13,-.13,-.18),(.13,.09,.14)),organ=((-.12,-.12,-.1),(.13,.17,.1)),gut=((-.17,-.09,-.13),(.25,.12,.13)),meat=((-.16,-.1,-.15),(.16,.15,.15)),eye=((-.06,-.06,-.06),(.06,.06,.12)),
+ gate=((-.10,-.46,-.20),(.26,-.06,.24)),cskull=((-.13,.03,-.32),(.13,.40,.20)),slab=((-.14,-.08,-.12),(.14,.10,.12)),wlump=((-.14,-.16,-.13),(.14,.12,.13)),wskull=((-.17,-.16,-.22),(.17,.20,.24)))
+BIG=('arm','carm','maul','warm')
+RES=1536
 def main():
     parts=[];mods=[]
     for k,(fn,t) in CH.items():
-        m=fn(); lo,hi=BB[k]; v,f=polygonise(m,lo,hi,.0026 if k!='eye' else .0016,t,None,mincomp=40); parts.append((v,f,.75 if k in('arm','leg') else 1.1 if k!='eye' else 1.6)); mods.append(m)
-    un=unwrap(parts,1024,4); jobs=[(m,q[0],q[1],q[2]) for m,q in zip(mods,un)]
-    if '--notex' not in sys.argv: save_tex('gore',*bake(jobs,1024),OUT,q=(80,74,74))
+        m=fn(); lo,hi=BB[k]; v,f=polygonise(m,lo,hi,(.0030 if k in BIG else .0026) if k!='eye' else .0016,t,None,mincomp=40); parts.append((v,f,.62 if k in BIG else 1.1 if k!='eye' else 1.6)); mods.append(m)
+    un=unwrap(parts,RES,4); jobs=[(m,q[0],q[1],q[2]) for m,q in zip(mods,un)]
+    if '--notex' not in sys.argv: save_tex('gore',*bake(jobs,RES),OUT,q=(78,68,72))
     vv=[];uu=[];arr={};n=0;meta={}
     for k,q in zip(CH,un):
         v=q[0]; c=(v.max(0)+v.min(0))/2; w=v-c; meta[k]=dict(r=round(float(np.sqrt((w**2).sum(1)).max()),4),h=round(float(np.sort(np.ptp(w,axis=0))[0]/2),4),t=len(q[1])); arr[k]=(vcache(q[1],len(v))+n).astype('u2'); vv.append(w);uu.append(q[2]);n+=len(v)
@@ -65,6 +96,6 @@ def main():
 if __name__=='__main__':
     if 'prev' in sys.argv:
         ims=[]
-        for k,(fn,t) in CH.items(): lo,hi=map(np.array,BB[k]); c=(lo+hi)/2; r=np.linalg.norm(hi-lo); ims.append(render(fn(),c+V(.5,.55,-.8)*r*1.75,c,28,(330,330),(.95,.4,.2)))
-        sheet(ims,5 if len(ims)%5==0 else 3,'shots/g_a.png')
+        for k,(fn,t) in CH.items(): lo,hi=map(np.array,BB[k]); c=(lo+hi)/2; r=np.linalg.norm(hi-lo); ims.append(render(fn(),c+V(.5,.55,-.8)*r*1.75,c,28,(260,260),(.95,.4,.2)))
+        sheet(ims,4,'shots/g_a.png')
     else: main()

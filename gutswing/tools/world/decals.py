@@ -40,7 +40,7 @@ im=Image.new('RGBA',(512*S,128*S),(26,46,34,255));d=ImageDraw.Draw(im);d.rectang
 # exit: running ape pictogram
 im=Image.new('RGBA',(256*S,64*S),(12,112,58,255));d=ImageDraw.Draw(im);c=(226,255,226,255);d.text((168*S,32*S),'EXIT',font=F(ARC,46),fill=c,anchor='mm')
 P=lambda pts,w:(d.line([(x*S,y*S) for x,y in pts],fill=c,width=w*S,joint='curve'),[d.ellipse([(x-w/2)*S,(y-w/2)*S,(x+w/2)*S,(y+w/2)*S],fill=c) for x,y in pts])
-P([(40,26),(58,30)],17);d.ellipse([60*S,12*S,78*S,30*S],fill=c);P([(58,30),(74,40),(84,52)],7);P([(54,32),(46,46),(56,56)],7);P([(38,28),(26,40),(14,38)],8);P([(38,30),(38,46),(28,55)],7);place('exit',im,512,68)
+P([(40,26),(58,30)],17);d.ellipse([60*S,12*S,78*S,30*S],fill=c);P([(58,30),(74,40),(84,52)],7);P([(54,32),(46,46),(56,56)],7);P([(38,28),(30,34)],15);place('exit',im,512,68)
 for i,(k,t) in enumerate([('l_theatre','THEATRE'),('l_ward','WARD A'),('l_morgue','MORGUE'),('l_gen','GENERATOR'),('l_canteen','CANTEEN'),('l_records','RECORDS'),('l_chapel','CHAPEL'),('l_iso','ISOLATION')]):
     im=Image.new('RGBA',(200*S,50*S),(222,214,176,255));d=ImageDraw.Draw(im);d.rectangle([3*S,3*S,197*S,47*S],outline=(30,44,34,255),width=2*S);d.text((100*S,25*S),t,font=F(ANT,31),fill=(30,44,34,255),anchor='mm');place(k,wear(im,.16,30+i),770+(i%1)*0,i*54)
 # posters
@@ -54,7 +54,7 @@ def anat(d,k):
     for i in range(6):
         w=34-abs(i-2)*3;y=112+i*11
         for s in(-1,1):d.arc([(90-w)*S,(y-8)*S,(90+w)*S,(y+14)*S],0 if s>0 else 90,90 if s>0 else 180,fill=k,width=2*S)
-    for s in(-1,1):L([(90+s*30,110),(90+s*52,140),(90+s*56,190)],5);[L([(90+s*56+j*4,190),(90+s*57+j*6,203)],2) for j in(-1,0,1)];L([(90,186),(90+s*18,196),(90+s*16,206)],4)
+    for s in(-1,1):L([(90+s*30,110),(90+s*52,140),(90+s*56,190)],5);[L([(90+s*56+j*4,190),(90+s*57+j*6,203)],2) for j in(-1,0,1)]
 place('poster1',poster('KNOW YOUR GUTS','FIG. 9  -  RESTLESS APE',anat,(206,192,146),(52,30,22)),560,136)
 def shh(d,k):
     d.ellipse([48*S,56*S,132*S,150*S],fill=k);d.ellipse([62*S,84*S,82*S,104*S],fill=(206,190,150,255));d.ellipse([98*S,84*S,118*S,104*S],fill=(206,190,150,255));d.rounded_rectangle([60*S,116*S,120*S,146*S],12*S,fill=(206,190,150,255));d.rounded_rectangle([84*S,104*S,97*S,176*S],6*S,fill=k,outline=(206,190,150,255),width=2*S);d.rounded_rectangle([70*S,152*S,116*S,200*S],14*S,fill=k)

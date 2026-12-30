@@ -1,0 +1,2 @@
+const O=await import('/home/claude/gutswing-tools/world/organic.mjs');
+for(const p of [[-3.56,.2,-60.79],[-3.7,.18,-62.94],[-2.09,.14,-61.47],[-6.73,.3,-59.24],[37.23,.76,-50.69],[1.33,.49,-27.48],[-1.55,1.07,-26.61],[-6.17,2.71,-2.83]]){O.setDetail(0,false);const a=O.F(...p);O.setDetail(1,true);const b=O.F(...p);console.log(p.join(),'groundH',O.groundH(p[0],p[2]).toFixed(3),'F0',a.toFixed(3),'F1',b.toFixed(3))}

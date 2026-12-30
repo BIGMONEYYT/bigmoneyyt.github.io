@@ -1,0 +1,178 @@
+// BE THE MONSTER: a slab of meat-locker wall that hangs in front of you. Three paper butcher tags on hooks, one big red button.
+// Poke it with either index finger or point the laser and pull the trigger. It has no collider and never touches movement.
+import * as THREE from 'three';
+const V3 = THREE.Vector3;
+const W = .75, H = .585, DIST = .65, DROP = .125, FAR = 2.5;
+const CW = .212, CH = .300, CARD_Y = .1175, CARD_X = [-.236, 0, .236], RAIL_Y = .2905;
+const TRAVEL = .012, FIRE = .0075, REARM = .003, TIP_R = .009, GRIP = .012; // metres
+const INK = '#241010', PAPER = '#d8c49c', PAPER2 = '#bfa676', RED = '#a8140c', WET = '#d4220f', CREAM = '#fff1d6';
+const FAM = '"Roboto Condensed","sans-serif-condensed","Arial Narrow",Roboto,"Helvetica Neue",Impact,sans-serif';
+const CTL = [ // id, x, y, w, h, position in the control sheet (px)
+  { id: 'main', x: 0, y: -.0885, w: .470, h: .082, px: 0, py: 0 },
+  { id: 'stump', x: -.2295, y: -.1945, w: .243, h: .066, px: 0, py: 232 },
+  { id: 'minus', x: -.049, y: -.1945, w: .066, h: .066, px: 668, py: 232 },
+  { id: 'plus', x: .1525, y: -.1945, w: .066, h: .066, px: 860, py: 232 },
+  { id: 'close', x: .2815, y: -.1945, w: .139, h: .066, px: 0, py: 424 },
+  { id: 'gauge', x: .0518, y: -.1945, w: .124, h: .066, px: 400, py: 424, still: true },
+];
+const PX = 2700, SHEET = [1280, 608], CARD_PX = [572, 810];
+
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const texture = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; };
+const font = (g, px, w = 900) => { if ('fontStretch' in g) g.fontStretch = 'condensed'; g.font = `${w} ${px}px ${FAM}`; };
+// text that always fits its space, whatever condensed font the headset has
+function label(g, t, x, y, px, max, col, align = 'center', w = 900) { g.save(); font(g, px, w); g.textBaseline = 'middle'; g.textAlign = align; g.fillStyle = col; const m = g.measureText(t).width, k = m > max ? max / m : 1; g.translate(x, y); g.scale(k, k < .8 ? k / .8 : 1); g.fillText(t, 0, 0); g.restore(); }
+function wrap(g, t, max) { const out = []; let l = ''; for (const w of String(t).split(/\s+/)) { const n = l ? l + ' ' + w : w; if (l && g.measureText(n).width > max) { out.push(l); l = w; } else l = n; } if (l) out.push(l); return out; }
+const poly = (g, p) => { g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); };
+
+// ---- convex slab with a bevelled rim. uv(x,y) maps the front; rim and sides are vertex-coloured on a white texel.
+function slab(pts, depth, bevel, uv, white, face = [1, 1, 1], rim = [.8, .8, .8]) {
+  const n = pts.length, pos = [], uvs = [], col = [], idx = []; let cx = 0, cy = 0; for (const p of pts) { cx += p[0] / n; cy += p[1] / n; }
+  const inset = pts.map((p, i) => { const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], e = (u, v) => { const dx = v[0] - u[0], dy = v[1] - u[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }, m = e(a, p), q = e(p, b), k = 1 + m[0] * q[0] + m[1] * q[1]; return [p[0] + (m[0] + q[0]) / k * bevel, p[1] + (m[1] + q[1]) / k * bevel]; });
+  const put = (x, y, z, u, c) => { pos.push(x, y, z); uvs.push(...u); col.push(...c); return pos.length / 3 - 1; };
+  const c0 = put(cx, cy, depth, uv(cx, cy), face), f = inset.map(p => put(p[0], p[1], depth, uv(p[0], p[1]), face)); for (let i = 0; i < n; i++) idx.push(c0, f[i], f[(i + 1) % n]);
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n, ny = -(pts[j][0] - pts[i][0]), l = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]) || 1, s = .62 + .48 * ny / l, c = rim.map(v => v * s), d = c.map(v => v * .55);
+    const a = put(...inset[i], depth, white, c), b = put(...inset[j], depth, white, c), e = put(...pts[j], depth - bevel, white, c), h = put(...pts[i], depth - bevel, white, c); idx.push(a, h, e, a, e, b);
+    const p = put(...pts[i], depth - bevel, white, d), q = put(...pts[j], depth - bevel, white, d), r = put(...pts[j], 0, white, d), t = put(...pts[i], 0, white, d); idx.push(p, t, r, p, r, q); }
+  return { pos, uvs, col, idx };
+}
+function geo(list) { const pos = [], uv = [], col = [], idx = []; for (const o of list) { const b = pos.length / 3; for (const v of o.pos) pos.push(v); for (const v of o.uvs) uv.push(v); for (const v of o.col) col.push(v); for (const v of o.idx) idx.push(v + b); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeBoundingSphere(); return g; }
+const ccw = p => { let a = 0; p.forEach((q, i) => { const r = p[(i + 1) % p.length]; a += q[0] * r[1] - r[0] * q[1]; }); return a < 0 ? p.slice().reverse() : p; };
+const rect = (w, h, c) => ccw([[-w / 2 + c, -h / 2], [w / 2 - c, -h / 2], [w / 2, -h / 2 + c], [w / 2, h / 2 - c], [w / 2 - c, h / 2], [-w / 2 + c, h / 2], [-w / 2, h / 2 - c], [-w / 2, -h / 2 + c]]);
+const TAG = ccw([[-CW / 2, -CH / 2], [CW / 2, -CH / 2], [CW / 2, CH / 2 - .040], [CW / 2 - .044, CH / 2], [-CW / 2 + .044, CH / 2], [-CW / 2, CH / 2 - .040]]);
+function rod(path, r, col, white, sides = 8) { // bent steel, lit from above
+  const pos = [], uvs = [], c = [], idx = [], P = path.map(p => new V3(...p)), t = new V3(), u = new V3(0, 0, 1), v = new V3(); const n = P.length;
+  for (let i = 0; i < n; i++) { t.subVectors(P[Math.min(n - 1, i + 1)], P[Math.max(0, i - 1)]).normalize(); u.addScaledVector(t, -u.dot(t)); if (u.lengthSq() < 1e-6) u.set(1, 0, 0).addScaledVector(t, -t.x); u.normalize(); v.crossVectors(t, u); for (let k = 0; k <= sides; k++) { const a = k / sides * Math.PI * 2, x = Math.cos(a), y = Math.sin(a), ny = u.y * x + v.y * y, nz = u.z * x + v.z * y; pos.push(P[i].x + (u.x * x + v.x * y) * r, P[i].y + ny * r, P[i].z + nz * r); uvs.push(...white); const s = .34 + .46 * Math.max(0, ny) + .22 * Math.max(0, nz) + .55 * Math.pow(Math.max(0, ny * .75 + nz * .66), 14); c.push(...col.map(q => Math.min(1, q * s))); } }
+  for (let i = 0; i < n - 1; i++) for (let k = 0; k < sides; k++) { const a = i * (sides + 1) + k, b = a + 1, d = a + sides + 1, e = d + 1; idx.push(a, b, e, a, e, d); } return { pos, uvs, col: c, idx };
+}
+
+// ---- pictures
+function drawBoard(c) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, R = rng(5); g.fillStyle = '#2b1512'; g.fillRect(0, 0, w, h);
+  const T = 128; for (let y = -20, r = 0; y < h; y += T, r++) for (let x = -(r % 2) * 64; x < w; x += T) { const v = R(), l = g.createLinearGradient(x, y, x + 30, y + T); l.addColorStop(0, `rgb(${74 + v * 16},${36 + v * 8},${30 + v * 7})`); l.addColorStop(1, `rgb(${46 + v * 12},${21 + v * 5},${18 + v * 5})`); g.fillStyle = l; g.fillRect(x + 3, y + 3, T - 6, T - 6); g.fillStyle = 'rgba(255,214,180,.13)'; g.fillRect(x + 3, y + 3, T - 6, 3); g.fillRect(x + 3, y + 3, 3, T - 6); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x + 3, y + T - 7, T - 6, 4); if (R() < .16) { g.strokeStyle = 'rgba(8,3,2,.7)'; g.lineWidth = 2; g.beginPath(); let a = x + 10 + R() * 60, b = y + 4; g.moveTo(a, b); while (b < y + T - 6) { a += (R() - .5) * 26; b += 14 + R() * 14; g.lineTo(a, b); } g.stroke(); } }
+  for (const [x, y, a, l] of [[.09, .30, 26, .30], [.115, .33, 13, .46], [.90, .24, 20, .26], [.875, .27, 10, .42], [.62, .62, 12, .14]]) { const X = x * w, Y = y * h, L = l * h; g.fillStyle = 'rgba(104,10,6,.62)'; g.beginPath(); g.moveTo(X - a, Y); g.quadraticCurveTo(X - a * .3, Y + L * .4, X - a * .22, Y + L); g.arc(X, Y + L, a * .26, Math.PI, 0, true); g.quadraticCurveTo(X + a * .3, Y + L * .35, X + a, Y); g.closePath(); g.fill(); g.beginPath(); g.ellipse(X, Y, a * 1.7, a * 1.1, .3, 0, 7); g.fill(); }
+  const v = g.createRadialGradient(w / 2, h * .42, h * .2, w / 2, h * .5, w * .66); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(6,2,1,.78)'); g.fillStyle = v; g.fillRect(0, 0, w, h);
+  const s = g.createLinearGradient(0, 0, 0, h * .3); s.addColorStop(0, 'rgba(0,0,0,.55)'); s.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = s; g.fillRect(0, 0, w, h * .3); g.fillStyle = '#fff'; g.fillRect(0, 0, 10, 10);
+}
+function placeholder(g, m, x, y, w, h) { // only seen until the real portrait has loaded
+  const c = '#' + new THREE.Color(m.color ?? 0xd8c49c).getHexString(), l = g.createRadialGradient(x + w * .5, y + h * .38, 10, x + w * .5, y + h * .45, h * .75); l.addColorStop(0, '#4a2016'); l.addColorStop(1, '#0d0504'); g.fillStyle = l; g.fillRect(x, y, w, h); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x + w / 2, y + h);
+  g.fillStyle = '#050202'; g.strokeStyle = c; g.lineWidth = 3; const E = (a, b, p, q, r = 0) => { g.beginPath(); g.ellipse(a, b, p, q, r, 0, 7); g.fill(); }, broad = m.id === 'knucklewright' ? 1.35 : m.id === 'choirmaw' ? .8 : 1.08; E(0, -h * .1, w * .40 * broad, h * .42); E(0, -h * (.56 + (broad < 1 ? .1 : 0)), w * (broad > 1.2 ? .11 : .17), h * .15); for (const s of [-1, 1]) { E(s * w * .36 * broad, -h * .18, w * .11 * broad, h * .32, s * -.22); g.fillStyle = c; E(s * w * .055, -h * (.57 + (broad < 1 ? .1 : 0)), 8, 6); g.fillStyle = '#050202'; } g.restore();
+}
+function drawCard(g, x0, m, art, you, seed) {
+  const [w, h] = CARD_PX, R = rng(seed); g.save(); g.translate(x0, 0); const l = g.createLinearGradient(0, 0, w * .2, h); l.addColorStop(0, '#e4d3ac'); l.addColorStop(.5, PAPER); l.addColorStop(1, PAPER2); g.fillStyle = l; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${R() < .5 ? '90,60,30' : '255,246,220'},${R() * .16})`; g.fillRect(R() * w, R() * h, 1 + R() * 9, 1 + R()); }
+  for (let i = 0; i < 4; i++) { const x = R() * w, y = R() * h, r = 30 + R() * 80, q = g.createRadialGradient(x, y, r * .2, x, y, r); q.addColorStop(0, 'rgba(120,78,34,.0)'); q.addColorStop(.86, 'rgba(120,78,34,.10)'); q.addColorStop(1, 'rgba(120,78,34,0)'); g.fillStyle = q; g.fillRect(0, 0, w, h); }
+  // eyelet
+  g.fillStyle = '#7d4f25'; g.beginPath(); g.arc(w / 2, 47, 33, 0, 7); g.fill(); g.fillStyle = '#b97b3e'; g.beginPath(); g.arc(w / 2, 45, 30, 0, 7); g.fill(); g.fillStyle = '#e0a765'; g.beginPath(); g.arc(w / 2 - 4, 40, 25, 3.4, 5.6); g.lineWidth = 5; g.strokeStyle = '#e9bd84'; g.stroke(); g.fillStyle = '#130706'; g.beginPath(); g.arc(w / 2, 47, 19, 0, 7); g.fill();
+  const px = 32, py = 96, pw = w - 64, ph = 522; g.fillStyle = INK; g.fillRect(px - 6, py - 6, pw + 12, ph + 12);
+  if (art) { const s = Math.max(pw / art.width, ph / art.height), sw = pw / s, sh = ph / s; g.drawImage(art, (art.width - sw) / 2, (art.height - sh) * .35, sw, sh, px, py, pw, ph); } else placeholder(g, m, px, py, pw, ph);
+  g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 8; g.strokeRect(px + 4, py + 4, pw - 8, ph - 8);
+  label(g, String(m.name || m.id).toUpperCase(), w / 2, py + ph + 53, 74, w - 56, RED);
+  font(g, 38, 700); const lines = wrap(g, m.blurb || '', w - 50).slice(0, 3), step = 41; lines.forEach((t, i) => label(g, t, w / 2, py + ph + 112 + i * step - (lines.length - 1) * 5, 38, w - 40, INK, 'center', 700));
+  if (you) { g.save(); g.translate(w / 2, py + ph - 62); g.rotate(-.07); g.fillStyle = 'rgba(168,20,12,.94)'; poly(g, [[-196, -40], [198, -44], [202, 38], [-200, 44]]); g.fill(); g.strokeStyle = CREAM; g.lineWidth = 4; poly(g, [[-184, -29], [186, -33], [190, 27], [-188, 33]]); g.stroke(); label(g, 'THIS IS YOU', 0, 1, 56, 350, CREAM); g.restore(); }
+  g.restore();
+}
+function drawControls(c, S, vol, main) {
+  const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.fillRect(c.width - 24, c.height - 24, 24, 24);
+  const at = id => { const q = CTL.find(k => k.id === id); return [q.px, q.py, q.w * PX, q.h * PX]; };
+  const enamel = (id, a, b, seed) => { const [x, y, w, h] = at(id), R = rng(seed), l = g.createLinearGradient(0, y, 0, y + h); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(x, y, w, h); for (let i = 0; i < w * h / 900; i++) { g.fillStyle = R() < .5 ? 'rgba(0,0,0,.07)' : 'rgba(255,230,200,.05)'; g.fillRect(x + R() * w, y + R() * h, 2 + R() * 14, 1 + R() * 2); } return [x, y, w, h]; };
+  { const on = main.on, [x, y, w, h] = on ? enamel('main', '#c71b0f', '#8d0f08', 3) : enamel('main', '#6f5d49', '#54432f', 3); if (on) { g.fillStyle = 'rgba(255,190,150,.20)'; g.fillRect(x + 14, y + 12, w - 28, 7); }
+    if (main.sub) { label(g, main.text, x + w / 2, y + h * .37, 92, w - 110, on ? CREAM : '#d9c7a4'); label(g, main.sub, x + w / 2, y + h * .77, 46, w - 90, on ? '#ffd9b0' : '#f3dfb6', 'center', 800); } else label(g, main.text, x + w / 2, y + h * .53, 126, w - 90, on ? CREAM : '#d9c7a4'); }
+  const small = (id, t, px, a = '#e2d0a8', b = '#b89f70', ink = INK) => { const [x, y, w, h] = enamel(id, a, b, id.length * 7); label(g, t, x + w / 2, y + h * .53, px, w - 44, ink); };
+  small('stump', 'GO TO THE STUMP', 74); small('close', 'CLOSE', 78, '#4a2a22', '#2c1712', '#f0dfb9');
+  for (const [id, s, dim] of [['minus', 0, vol <= 0], ['plus', 1, vol >= 10]]) { const [x, y, w, h] = enamel(id, '#e2d0a8', '#b89f70', 11 + s), cx = x + w / 2, cy = y + h / 2; g.fillStyle = dim ? '#9b8259' : INK; g.fillRect(cx - 47, cy - 13, 94, 26); if (s) g.fillRect(cx - 13, cy - 47, 26, 94); }
+  { const [x, y, w, h] = at('gauge'); g.fillStyle = '#150807'; g.fillRect(x, y, w, h); label(g, vol <= 0 ? 'SOUND OFF' : 'VOLUME ' + vol, x + w / 2, y + 48, 56, w - 24, '#f0dfb9', 'center', 800); for (let i = 0; i < 10; i++) { const bh = 22 + i * 5.2; g.fillStyle = i < vol ? (i > 7 ? WET : '#e8a33c') : '#43271d'; g.fillRect(x + 21 + i * 30, y + h - 18 - bh, 22, bh); } }
+}
+
+export function createMenu({ scene, settings, audio, getState, onBecome, onGorilla, onStump }) {
+  const group = new THREE.Group(); group.name = 'monster-menu'; group.visible = false; scene.add(group);
+  const M = (map, o = {}) => new THREE.MeshBasicMaterial({ map, vertexColors: true, fog: false, toneMapped: false, ...o });
+  // ---- wall slab, rail, hooks
+  const bc = canvas(1024, 800); drawBoard(bc); const boardTex = texture(bc), bw = [.004, .996];
+  const parts = [slab(rect(W, H, .02), .016, .006, (x, y) => [x / W + .5, y / H + .5], bw, [1, 1, 1], [.44, .42, .40])];
+  parts.push(rod([[-W / 2 + .018, RAIL_Y - .004, .036], [W / 2 - .018, RAIL_Y - .004, .036]], .0075, [.86, .86, .84], bw, 10)); for (const s of [-1, 1]) parts.push(rod([[s * (W / 2 - .03), RAIL_Y - .004, .036], [s * (W / 2 - .03), RAIL_Y - .004, .014]], .010, [.62, .60, .58], bw, 10));
+  const board = new THREE.Mesh(geo(parts), M(boardTex)); board.position.z = -.016; group.add(board);
+  // ---- tags
+  let mons = (getState && getState().monsters) || []; const cc = canvas(CARD_PX[0] * 3 + 24, CARD_PX[1]), cardTex = texture(cc), arts = {};
+  const top = (x, y, z = 0) => new V3(x, y, z), hook = rod(new THREE.CatmullRomCurve3([top(0, CH / 2 - .030, .006), top(.0055, CH / 2 - .026, .013), top(.0065, CH / 2 - .014, .016), top(.001, CH / 2 + .002, .015), top(-.0065, CH / 2 + .016, .013), top(-.008, CH / 2 + .029, .014), top(0, CH / 2 + .0385, .016), top(.0075, CH / 2 + .032, .017)]).getPoints(22).map(p => p.toArray()), .0026, [.95, .94, .92], [.9975, .5], 7);
+  const cards = [0, 1, 2].map(i => { const f = (x, y) => [(CARD_PX[0] * (i + .5 + x / CW)) / cc.width, y / CH + .5]; const m = new THREE.Mesh(geo([slab(TAG, .005, .0016, f, [.9975, .5], [1, 1, 1], [.86, .76, .56]), hook]), M(cardTex)); m.position.set(CARD_X[i], CARD_Y, .012); group.add(m); return m; });
+  // ---- buttons
+  const sc = canvas(...SHEET), ctlTex = texture(sc), wh = [(SHEET[0] - 12) / SHEET[0], 12 / SHEET[1]], RIM = { main: [.86, .20, .13], close: [.42, .26, .20], gauge: [.30, .28, .26] };
+  const items = CTL.map(q => { const g = geo([slab(rect(q.w, q.h, .007), q.still ? .004 : .020, q.still ? .0015 : .0035, (x, y) => [(q.px + (x / q.w + .5) * q.w * PX) / SHEET[0], 1 - (q.py + (.5 - y / q.h) * q.h * PX) / SHEET[1]], wh, [1, 1, 1], RIM[q.id] || [.84, .74, .55])]); const mesh = new THREE.Mesh(g, M(ctlTex)); mesh.position.set(q.x, q.y, 0); group.add(mesh); return { ...q, mesh, z: .020, d: 0, want: 0, auto: 0, cool: 0, down: false, hot: 0 }; }).filter(q => !q.still);
+  cards.forEach((mesh, i) => items.push({ id: 'card' + i, card: i, x: CARD_X[i], y: CARD_Y, w: CW, h: CH, mesh, z: .017, d: 0, want: 0, auto: 0, cool: 0, down: false, hot: 0 }));
+  // ---- laser and dot
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.0016, .0028, 1, 6, 1, true).translate(0, .5, 0).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff5a36, transparent: true, opacity: .55, fog: false, toneMapped: false, depthWrite: false }));
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(.0065, 20), new THREE.MeshBasicMaterial({ color: 0xfff1d6, fog: false, toneMapped: false })); beam.visible = dot.visible = false; beam.renderOrder = 6; dot.renderOrder = 7; beam.frustumCulled = false; group.add(beam, dot);
+
+  let isOpen = false, sel = 0, S = null, sig = '', cardSig = '', age = 0, poll = 0, scale = 1, trigUp = false, hover = null, away = 0;
+  const hands = [0, 1].map(() => ({ key: null, armed: false, t: 0, prev: new V3(), has: false })), tip = new V3(), inv = new THREE.Matrix4(), v = new V3(), hit = new V3(), ro = new V3(), rd = new V3(), fwd = new V3(), hp = new V3(), Y = new V3(0, 1, 0);
+  const say = (name, gain, rate) => { if (audio) { try { audio.play(name, { pos: group.position.clone(), gain, rate }); } catch { /* no sound is fine */ } } };
+  const volume = () => Math.max(0, Math.min(10, Math.round(settings.get('volume') ?? 6)));
+  function mainLabel() {
+    const m = mons[sel], name = m ? String(m.name).toUpperCase() : 'MONSTER'; if (S.isMonster && m && m.id === S.kind) return { on: true, text: 'BACK TO GORILLA', act: 'gorilla' };
+    if (!S.canBecome) return { on: false, text: 'NOT RIGHT NOW', sub: String(S.reason || 'WAIT A MOMENT').toUpperCase() };
+    return S.isMonster ? { on: true, text: 'SWITCH MONSTER', sub: 'BE ' + name, act: 'become' } : { on: true, text: 'BE THE MONSTER', sub: 'YOU WILL BE ' + name + '. NO OTHER MONSTERS', act: 'become' };
+  }
+  let main = null;
+  function refresh() {
+    S = getState(); if (S.monsters && S.monsters.length) mons = S.monsters; const c = (S.isMonster ? S.kind : '') + '|' + mons.map(m => m.id + (arts[m.id] ? 1 : 0)).join(); if (c !== cardSig) { cardSig = c; const g = cc.getContext('2d'); g.clearRect(0, 0, cc.width, cc.height); mons.slice(0, 3).forEach((m, i) => drawCard(g, i * CARD_PX[0], m, arts[m.id], S.isMonster && S.kind === m.id, 40 + i)); g.fillStyle = '#fff'; g.fillRect(cc.width - 10, 0, 10, cc.height); cardTex.needsUpdate = true; }
+    main = mainLabel(); const n = main.text + main.sub + main.on + volume(); if (n !== sig) { sig = n; drawControls(sc, S, volume(), main); ctlTex.needsUpdate = true; }
+  }
+  for (const m of mons) { const im = new Image(); im.onload = () => { arts[m.id] = im; refresh(); }; im.src = new URL('../assets/portrait_' + m.id + '.webp', import.meta.url).href; }
+  if (settings.on) settings.on('volume', () => { if (S) refresh(); });
+  refresh();
+
+  function fire(it) {
+    if (it.cool > 0) return; it.cool = it.id === 'minus' || it.id === 'plus' ? .12 : .35; say('key', .9, it.id === 'main' ? .8 : 1);
+    if (it.card !== undefined) { if (it.card < mons.length) { sel = it.card; refresh(); } }
+    else if (it.id === 'minus' || it.id === 'plus') { const n = volume() + (it.id === 'plus' ? 1 : -1); if (n >= 0 && n <= 10) settings.set('volume', n); refresh(); }
+    else if (it.id === 'close') close(); else if (it.id === 'stump') { onStump && onStump(); }
+    else if (it.id === 'main') { refresh(); if (main.act === 'gorilla') onGorilla && onGorilla(); else if (main.act === 'become' && mons[sel]) onBecome && onBecome(mons[sel].id); }
+  }
+  // straight ahead, a little below the eyes, facing you; nearer (and smaller) if a wall is in the way, or turned to the clearest side
+  function open(headPos, headQuat) {
+    fwd.set(0, 0, -1).applyQuaternion(headQuat); if (Math.hypot(fwd.x, fwd.z) < .25) { fwd.set(0, Math.sign(-fwd.y) || 1, 0).applyQuaternion(headQuat); } fwd.y = 0; if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); fwd.normalize();
+    const w = scene.getObjectByName('world'), cast = w && w.userData.raycast; let best = -1, yaw = 0; if (cast) for (const a of [0, .6, -.6, 1.2, -1.2, 2, -2, Math.PI]) { let d = 9; for (const o of [0, .45, -.45]) for (const y of [.06, -.38]) { rd.copy(fwd).applyAxisAngle(Y, a + o).multiplyScalar(DIST); rd.y = y; const l = rd.length(), h = cast(headPos, rd, 1.6); if (h) d = Math.min(d, h.distance / l * DIST); } if (d > best + .08) { best = d; yaw = a; } if (d > DIST + .06) break; } else best = 9;
+    const D = Math.max(.36, Math.min(DIST, best - .05)); fwd.applyAxisAngle(Y, yaw); scale = D / DIST; group.scale.setScalar(scale); group.position.copy(headPos).addScaledVector(fwd, D); group.position.y -= DROP * scale; hp.copy(headPos); hp.y -= .03; group.up.set(0, 1, 0); group.lookAt(hp); group.updateMatrixWorld(true);
+    refresh(); const i = mons.findIndex(m => m.id === S.kind); if (S.isMonster && i >= 0) { sel = i; refresh(); }
+    isOpen = group.visible = true; age = 0; away = 0; trigUp = false; hover = null; for (const h of hands) { h.key = null; h.armed = false; h.has = false; h.t = 0; } for (const it of items) { it.d = it.want = it.auto = it.cool = 0; it.down = false; } say('menu_open', .8); update(0, null, null);
+  }
+  function close() { if (!isOpen) return; isOpen = group.visible = false; beam.visible = dot.visible = false; }
+  function toggle(p, q) { if (isOpen) { say('key', .7, .75); close(); } else open(p, q); }
+  const at = (x, y, m = 0) => { let b = null; for (const it of items) if (Math.abs(x - it.x) < it.w / 2 + m && Math.abs(y - it.y) < it.h / 2 + m && (!b || it.z > b.z)) b = it; return b; };
+  const surf = it => it.z + (it.card === sel ? .012 : 0);
+
+  function update(dt, tips, ray) {
+    if (!isOpen) return; age += dt; for (const it of items) { it.want = 0; if (it.cool > 0) it.cool -= dt; if (it.auto > 0) it.auto -= dt; }
+    if ((poll -= dt) <= 0) { poll = .25; refresh(); }
+    inv.copy(group.matrixWorld).invert(); let near = false; hover = null;
+    if (tips) {
+      let n = 0; v.set(0, 0, 0); for (const p of tips) if (p) { v.add(p); n++; } if (n && v.multiplyScalar(1 / n).distanceTo(group.position) > FAR) { if ((away += dt) > .1) return close(); } else away = 0;
+      for (let h = 0; h < 2; h++) {
+        const K = hands[h], p = tips[h]; if (K.t > 0) K.t -= dt; if (!p) { K.key = null; K.armed = K.has = false; continue; }
+        tip.copy(p).applyMatrix4(inv); tip.z -= TIP_R / scale; if (Math.abs(tip.x) < W / 2 + .06 && Math.abs(tip.y) < H / 2 + .06 && Math.abs(tip.z) < .16) near = true; // surface of the fingertip
+        const over = at(tip.x, tip.y), face = over ? surf(over) : .02, depth = face - tip.z;
+        if (K.key) { // finger is in a button: follow it until it backs out or slides off
+          const it = K.key, d = surf(it) - tip.z; if (d < -.002 || d > .14 || Math.abs(tip.x - it.x) > it.w / 2 + GRIP || Math.abs(tip.y - it.y) > it.h / 2 + GRIP) { K.key = null; K.armed = d < -.002; } else { it.want = Math.max(it.want, Math.min(TRAVEL, Math.max(0, d))); it.hot = 1; if (!it.down && d > FIRE && K.t <= 0 && age > .2) { it.down = true; K.t = .18; fire(it); if (!isOpen) return; } }
+        } else if (depth < -.004) { K.armed = true; if (over && depth > -.05) over.hot = Math.max(over.hot, 1 + depth / .05); }
+        else if (K.armed && K.has && age > .2) { // crossed the surface since the last frame: which button did it go in through?
+          const z0 = K.prev.z, z1 = tip.z, f = z0 > z1 ? Math.min(1, Math.max(0, (z0 - .025) / (z0 - z1))) : 1, x = K.prev.x + (tip.x - K.prev.x) * f, y = K.prev.y + (tip.y - K.prev.y) * f; const it = at(x, y); K.armed = false; if (it && depth < .14) { K.key = it; it.want = Math.min(TRAVEL, Math.max(0, surf(it) - tip.z)); if (surf(it) - tip.z > FIRE && K.t <= 0 && !it.down) { it.down = true; K.t = .18; fire(it); if (!isOpen) return; } }
+        }
+        K.prev.copy(tip); K.has = true;
+      }
+    }
+    // laser: only when it actually points at the slab, and never while a finger is already there
+    let show = false; if (ray && !near) {
+      ro.copy(ray.origin).applyMatrix4(inv); rd.copy(ray.dir).transformDirection(inv); if (rd.z < -.05 && ro.z > .02) {
+        let t = (.02 - ro.z) / rd.z, x = ro.x + rd.x * t, y = ro.y + rd.y * t; const it = at(x, y, hover ? .004 : 0); if (it) { t = (surf(it) - it.d - ro.z) / rd.z; x = ro.x + rd.x * t; y = ro.y + rd.y * t; } if (Math.abs(x) < W / 2 + .05 && Math.abs(y) < H / 2 + .05) { show = true; hit.set(x, y, (it ? surf(it) - it.d : .004) + .0025); hover = it; if (it) it.hot = 1; if (ray.pressed && trigUp && it && age > .2) { it.auto = .10; it.down = true; fire(it); if (!isOpen) return; } }
+      } if (!ray.pressed) trigUp = true; else trigUp = false;
+    } else if (!ray || !ray.pressed) trigUp = !!ray;
+    beam.visible = dot.visible = show; if (show) { dot.position.copy(hit); dot.scale.setScalar(ray.pressed ? .7 : 1); v.subVectors(hit, ro); const L = v.length(), s = Math.min(.06, L * .3); beam.position.copy(ro).addScaledVector(v, s / L); beam.scale.set(1, 1, L - s); group.localToWorld(v.copy(hit)); beam.lookAt(v); }
+    for (const it of items) {
+      const want = Math.max(it.want, it.auto > 0 ? TRAVEL : 0); if (it.down && want < REARM && it.auto <= 0) it.down = false; it.d += (want - it.d) * Math.min(1, dt * (want > it.d ? 80 : 22)); if (Math.abs(it.d - want) < .0002) it.d = want;
+      const on = it.card === undefined ? 1 : it.card === sel ? 1 : 0, base = it.card === undefined ? 0 : .012; it.mesh.position.z = base + (it.card !== undefined && on ? .012 : 0) - it.d; const b = it.card === undefined ? (it.id === 'main' && !main.on ? .8 : .90) + .10 * it.hot : on ? 1 : .60 + .25 * it.hot; it.mesh.material.color.setScalar(b); it.hot = Math.max(0, it.hot - dt * 6); if (dt === 0) it.hot = 0;
+    }
+  }
+  return { group, open, close, toggle, update, get isOpen() { return isOpen; }, get selected() { return mons[sel] && mons[sel].id; }, buttons: () => items.map(it => ({ id: it.id, pos: group.localToWorld(new V3(it.x, it.y, surf(it))) })), dispose() { for (const t of [boardTex, cardTex, ctlTex]) t.dispose(); scene.remove(group); } };
+}

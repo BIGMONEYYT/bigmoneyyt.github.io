@@ -8,7 +8,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p=p.split('?')[0]; 
         if p.startswith('/tools'): return TL+p[6:]
         q=p.replace('/gutswing/','/',1); n='/home/claude/gutswing-next'+q
-        return n if os.path.exists(n) else R+'/gutswing/r/1'+q
+        return n if os.path.exists(n) else R+'/gutswing/r/4'+q
     def log_message(s,*a):pass
     extensions_map={**http.server.SimpleHTTPRequestHandler.extensions_map,'.js':'text/javascript','.webp':'image/webp'}
 srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),H);threading.Thread(target=srv.serve_forever,daemon=True).start()

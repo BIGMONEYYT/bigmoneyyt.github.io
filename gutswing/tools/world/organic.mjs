@@ -1,6 +1,9 @@
 // The Stump + Gutterwood + tunnels as ONE signed distance field (solid<0), so everything is sealed and grows into each other.
-import {noise,fbm,smin,smax,ss,mix,clamp,rng,V,catmull,surfaceNets} from './lib.mjs';
+import {reduceSpine,noise,fbm,smin,smax,ss,mix,clamp,rng,V,catmull,surfaceNets} from './lib.mjs';
 export const FC=[0,-62], FH=34;
+// One field, three uses. DET 0 = the smooth surface hands touch (collider), 1 = what is drawn (relief stays within ~3 cm of 0),
+// 2.6 = only for shading normals, so bark and rock still read as deep although the geometry is nearly smooth.
+let DET=1,LIMBS=true;export const setDetail=(v,limbs=true)=>{DET=v;LIMBS=limbs;PC.clear()};export const chains=[];const PC=new Map();const sabs=(v,e=.07)=>Math.sqrt(v*v+e*e)-e*.6;
 export const pathF=catmull([[0,1.35,-5.5],[0,1.35,-9.5],[5.6,1.5,-12.8],[6.2,1.3,-17.5],[1.2,1.35,-22],[-.4,1.5,-30]],8);
 export const pathW=catmull([[5.5,1.35,0],[9.5,1.35,0],[13,1.45,4.8],[17.6,1.35,5.4],[20.8,1.4,.8],[22.6,1.4,0],[25.5,1.4,0]],8);
 const segd=(x,y,z,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];const t=clamp(((x-a[0])*dx+(y-a[1])*dy+(z-a[2])*dz)/(dx*dx+dy*dy+dz*dz),0,1);const ex=x-a[0]-dx*t,ey=y-a[1]-dy*t,ez=z-a[2]-dz*t;return[Math.sqrt(ex*ex+ey*ey+ez*ez),t]};
@@ -11,14 +14,14 @@ export const groundH=(x,z)=>{const c=Math.hypot(x-FC[0],z-FC[1]);const e=1-ss(5,
  // dry gutter channel meandering through
  const g=Math.abs(x-9*Math.sin((z+62)*.085)-7)-1.1;h-=ss(1.4,-.6,g)*.75*(1-e)*ss(2,6,b);return h};
 
-const prims=[];export const trees=[];export const twigs=[];
-const add=(a,b,ra,rb,k,g)=>prims.push({a,b,ra,rb,k,g,c:V.mul(V.add(a,b),.5),r:V.len(V.sub(a,b))*.5+Math.max(ra,rb)+.35});
-const chain=(pts,rad,k,g,n=3)=>{const c=catmull(pts.map((p,i)=>[...p,rad[i]]),n);for(let i=0;i<c.length-1;i++)add(c[i].slice(0,3),c[i+1].slice(0,3),Math.max(c[i][3],.095),Math.max(c[i+1][3],.095),k,g);return c};
+const prims=[];let CH=0;export const trees=[];export const twigs=[];
+const add=(a,b,ra,rb,k,g,chId=0)=>prims.push({a,b,ra,rb,k,g,h:chId||++CH,lim:chId>0&&chId<90000,c:V.mul(V.add(a,b),.5),r:V.len(V.sub(a,b))*.5+Math.max(ra,rb)+.35});
+const chain=(pts,rad,k,g,n=3,kind='beam')=>{k=Math.min(k,.16);const P=pts.map((p,i)=>[...p,rad[i]]),c=catmull(P,n),f=reduceSpine(catmull(P,12).map(q=>[q[0],q[1],q[2],Math.max(q[3],.095)]),({trunk:.045,branch:.032,root:.035,beam:.02,bone:.016})[g===1?'bone':kind]),id=++CH;const kk=g===1?'bone':kind;chains.push({S:f,K:reduceSpine(f,({trunk:.02,branch:.10,root:.09,beam:.045,bone:.05})[kk]),k,g,id,kind:kk,fine:g===1?catmull(P,7):null});if(g===1)return c;/* ribs, teeth, cheek bones: too thin for the grid, drawn as real tubes by build.mjs */for(let i=0;i<f.length-1;i++)add(f[i].slice(0,3),f[i+1].slice(0,3),Math.max(f[i][3],.095),Math.max(f[i+1][3],.095),k,g,id);return c};
 function tree(x,z,r0,H,R,o={}){const y0=groundH(x,z);const lean=R()*6.28,la=R()*.09*H,tw=R()*6.28;const at=t=>[x+Math.cos(lean)*la*t*t+Math.cos(tw+t*4)*.35*t,y0+H*t-.3,z+Math.sin(lean)*la*t*t+Math.sin(tw+t*4)*.35*t];
- const rad=t=>r0*(1-.72*t)*(1+.35*Math.exp(-t*H*.9));const tr=[];for(let i=0;i<=5;i++)tr.push(at(i/5));chain(tr,tr.map((_,i)=>rad(i/5)*(o.snag&&i===5?1.5:1)),.35,0,2);
- const nr=4+(R()*3|0),ra=R()*6.28;for(let i=0;i<nr;i++){const a=ra+i/nr*6.28+R()*.5,L=r0*(2.4+R()*2.2);const p=(d,y)=>[x+Math.cos(a+d*.12)*d,y+groundH(x+Math.cos(a)*d,z+Math.sin(a)*d),z+Math.sin(a+d*.12)*d];chain([p(r0*.35,1.1+R()*.7),p(r0*1.05,.42),p(L*.62,.10),p(L,-.22)],[r0*.42,r0*.36,r0*.24,r0*.1],.32,0,2)}
+ const rad=t=>r0*(1-.72*t)*(1+.35*Math.exp(-t*H*.9));const tr=[];for(let i=0;i<=5;i++)tr.push(at(i/5));chain(tr,tr.map((_,i)=>rad(i/5)*(o.snag&&i===5?1.5:1)),.35,0,2,'trunk');
+ const nr=4+(R()*3|0),ra=R()*6.28;for(let i=0;i<nr;i++){const a=ra+i/nr*6.28+R()*.5,L=r0*(2.4+R()*2.2);const p=(d,y)=>[x+Math.cos(a+d*.12)*d,y+groundH(x+Math.cos(a)*d,z+Math.sin(a)*d),z+Math.sin(a+d*.12)*d];chain([p(r0*.35,1.1+R()*.7),p(r0*1.05,.42),p(L*.62,.10),p(L,-.22)],[r0*.42,r0*.36,r0*.24,r0*.1],.32,0,2,'root')}
  const nb=o.snag?3+(R()*2|0):6+(R()*3|0);let a=R()*6.28;for(let i=0;i<nb;i++){const t=mix(o.low||.24,.93,(i+R()*.6)/nb);a+=2.1+R()*.9;const s=at(t),L=mix(3.9,1.5,t)*(.8+R()*.5),br=rad(t)*(.42+R()*.16);const up=.15+R()*.5,k=(R()-.5)*1.3;const q=(d,u)=>[s[0]+Math.cos(a+k*d/L)*d,s[1]+u,s[2]+Math.sin(a+k*d/L)*d];
-  const c=chain([s,q(L*.35,L*.05),q(L*.7,L*up*.5),q(L,L*up)],[br,br*.8,br*.55,Math.max(.075,br*.32)],.2,0,2);
+  const c=chain([s,q(L*.35,L*.05),q(L*.7,L*up*.5),q(L,L*up)],[br,br*.8,br*.55,Math.max(.075,br*.32)],.2,0,2,'branch');
   const e=c[c.length-1],e0=c[c.length-3];const m=1+(R()*2|0);for(let j=0;j<=m;j++){const b=j===0?e:(j===1?e0:c[c.length-2]);const aa=a+k+(j===0?0:(R()<.5?-1:1)*(.7+R()*.5)),l=.8+R()*1.1;const w=d=>[b[0]+Math.cos(aa)*d*l+(R()-.5)*.2*d,b[1]+d*l*(.25+R()*.4),b[2]+Math.sin(aa)*d*l+(R()-.5)*.2*d];twigs.push({p:[b.slice(0,3),w(.35),w(.7),w(1)],r:[Math.min(b[3]*.8,.085),.05,.034,.014]})}}
  trees.push({x,z,r:r0,H})}
 {const R=rng(4242);
@@ -31,9 +34,9 @@ function tree(x,z,r0,H,R,o={}){const y0=groundH(x,z);const lean=R()*6.28,la=R()*
  for(let i=0;i<26;i++){const x=FC[0]+(R()*2-1)*31,z=FC[1]+(R()*2-1)*31;if(boundary(x,z)<.5||Math.hypot(x,z+30)<5||Math.hypot(x,(z+62)/1.4)<6||trees.some(t=>Math.hypot(t.x-x,t.z-z)<2.2))continue;const r=.5+R()*R()*1.5,y=groundH(x,z);const a=R()*6.28;add([x-Math.cos(a)*r*.5,y+r*.1,z-Math.sin(a)*r*.5],[x+Math.cos(a)*r*.5,y+r*.3,z+Math.sin(a)*r*.5],r*.8,r*.62,.3,2)}
  // giant fossil: spine, ribs, half buried skull (axis along z)
  const sp=[];for(let i=0;i<=16;i++){const t=i/16,z=-54.2-t*14.5;sp.push([Math.sin(t*3)*.6,mix(4.3,1.0,ss(.55,1,t))-ss(.18,0,t)*1.9,z])}
- for(let i=0;i<16;i++){add(sp[i],sp[i+1],.2,.2,.12,1);const m=V.mix(sp[i],sp[i+1],.5);add(V.add(m,[-.16,.02,0]),V.add(m,[.16,.02,0]),.30,.30,.12,1);add(m,V.add(m,[0,.62,.2]),.15,.08,.12,1)}
+ for(let i=0;i<16;i++){add(sp[i],sp[i+1],.22,.22,.12,1,90000);const m=V.mix(sp[i],sp[i+1],.5);add(V.add(m,[-.16,.02,0]),V.add(m,[.16,.02,0]),.27,.27,.12,1);add(m,V.add(m,[0,.62,.2]),.15,.08,.12,1)}
  for(let i=0;i<8;i++){const j=3+i*1.25|0,b=sp[j+1],s=Math.sin((i+1.2)/9*3.14);for(const sd of[-1,1]){if(i===5&&sd===1)continue;const W=1.35+2.35*s,g=groundH(b[0]+sd*W,b[2]);const br=i===2&&sd===-1;const pts=[b,[b[0]+sd*W*.62,b[1]+.25*s,b[2]-.1],[b[0]+sd*W*1.05,b[1]*.62+.1,b[2]+.15],[b[0]+sd*W*.98,b[1]*.25,b[2]+.35]];if(!br)pts.push([b[0]+sd*W*.62,g-.25,b[2]+.6]);chain(pts,[.24,.23,.2,.18,.15],.1,1,3)}}
- const S=[-.1,.9,-51.6];add(V.add(S,[0,.55,-.5]),V.add(S,[0,.35,.9]),1.18,.86,.4,1);add(V.add(S,[0,-.35,1.2]),V.add(S,[0,-.55,2.1]),.78,.6,.4,1);for(const s of[-1,1]){chain([V.add(S,[s*.95,.55,1.1]),V.add(S,[s*1.35,.1,.7]),V.add(S,[s*1.1,-.35,-.1])],[.22,.2,.2],.15,1,3);add(V.add(S,[s*.3,.95,1.35]),V.add(S,[s*.95,.85,1.15]),.24,.2,.2,1);add(V.add(S,[s*.42,-.35,2.6]),V.add(S,[s*.5,-1.1,2.85]),.17,.07,.08,1);for(let k=0;k<3;k++)add(V.add(S,[s*(.12+k*.0+ .0)+s*k*.0+s*.02,-.55,2.62]),V.add(S,[s*.14,-.85,2.72]),.09,.07,.05,1)}
+ const S=[-.1,.9,-51.6];add(V.add(S,[0,.55,-.5]),V.add(S,[0,.35,.9]),1.18,.86,.4,1);add(V.add(S,[0,-.35,1.2]),V.add(S,[0,-.55,2.1]),.78,.6,.4,1);for(const s of[-1,1]){chain([V.add(S,[s*.95,.55,1.1]),V.add(S,[s*1.35,.1,.7]),V.add(S,[s*1.1,-.35,-.1])],[.22,.2,.2],.15,1,3);add(V.add(S,[s*.3,.95,1.35]),V.add(S,[s*.95,.85,1.15]),.24,.2,.2,1);chain([V.add(S,[s*.40,-.30,2.0]),V.add(S,[s*.44,-.62,2.62]),V.add(S,[s*.5,-1.1,2.8])],[.20,.17,.07],.08,1,3);chain([V.add(S,[s*.15,-.4,2.2]),V.add(S,[s*.15,-.62,2.62]),V.add(S,[s*.15,-.92,2.72])],[.13,.11,.07],.08,1,3)}
  // ---- lobby climbing playground
  const W=(a,y,r)=>[Math.cos(a)*r,y,Math.sin(a)*r];
  const beam=(a0,y0,a1,y1,r,sag,off=[0,0])=>{const A=W(a0,y0,8.6),B=W(a1,y1,8.6);const M=V.mix(A,B,.5);chain([A,V.add(V.mix(A,B,.28),[off[0]*.7,sag*.7,off[1]*.7]),V.add(M,[off[0],sag,off[1]]),V.add(V.mix(A,B,.74),[off[0]*.6,sag*.6,off[1]*.6]),B],[r*1.9,r*1.1,r*.9,r,r*1.8],.45,0,4)};
@@ -52,31 +55,31 @@ export const shelves=[];{const R=rng(77);for(const[a,y,r]of[[2.35,1.5,.75],[2.62
 export function wallR(y){return y<9?mix(8.1,6.9,ss(0,9,y)):6.9*Math.sqrt(Math.max(0.0,1-((y-9)/5.6)**2))}
 const shelfd=(s,x,y,z)=>{const X=x-s.c[0],Y=y-s.c[1],Z=z-s.c[2],q=Math.hypot(X,Z);const u=Y>0?s.h*.55:s.h*1.5;const e=Math.sqrt((q/s.r)**2+(Y/u)**2);return (e-1)*Math.min(s.r,u)*(e>1?1:.8)};
 
-export function prep(cx,cy,cz,rad){const L=[],S=[];for(const p of prims){const dx=cx-p.c[0],dy=cy-p.c[1],dz=cz-p.c[2],r=p.r+rad+.4;if(dx*dx+dy*dy+dz*dz<r*r)L.push(p)}for(const p of shelves){if(Math.hypot(cx-p.c[0],cy-p.c[1],cz-p.c[2])<p.r+rad+.6)S.push(p)}return{L,S,lob:Math.hypot(cx,cz)<9.2+rad,tf:cz<-4+rad&&cz>-31-rad&&Math.abs(cx-3)<7+rad,tw:cx>5-rad&&cz>-5-rad,fo:cz<-20+rad}}
-const barkD=(x,y,z)=>{const q=noise(x*2.6,y*.42,z*2.6);return (Math.abs(q)*-.17+.05)+noise(x*5,y*.7,z*5)*.02};
+export function prep(cx,cy,cz,rad){const L=[],S=[];for(const p of prims){const dx=cx-p.c[0],dy=cy-p.c[1],dz=cz-p.c[2],r=p.r+rad+.4;if(dx*dx+dy*dy+dz*dz<r*r)(LIMBS||!p.lim)&&L.push(p)}L.sort((a,b)=>a.h-b.h);for(const p of shelves){if(Math.hypot(cx-p.c[0],cy-p.c[1],cz-p.c[2])<p.r+rad+.6)S.push(p)}return{L,S,lob:Math.hypot(cx,cz)<9.2+rad,tf:cz<-4+rad&&cz>-31-rad&&Math.abs(cx-3)<7+rad,tw:cx>5-rad&&cz>-5-rad,fo:cz<-20+rad}}
+const barkD=(x,y,z)=>{const q=noise(x*2.6,y*.42,z*2.6);return (Math.abs(q)*-.080+.018)+noise(x*5,y*.7,z*5)*.010};
 export function parts(x,y,z,c){ // returns [air, wood, bone, rockPrim, shelf]
  let air=-9;
  if(c.lob){const r=Math.hypot(x,z),a=Math.atan2(z,x),ca=x/(r||1),sa=z/(r||1);
-  const rib=1-Math.abs(noise(ca*3.4+y*.05,y*.10,sa*3.4+9))*2.0;const rib2=1-Math.abs(noise(ca*8+3,y*.22,sa*8))*2;const w=rib*1.15*ss(13.5,9,y)+rib2*.30+fbm(ca*7,y*.55,sa*7,3)*.13;
-  let f=y<9?(wallR(y)-r):(1-Math.hypot(r/6.9,(y-9)/5.6))*5.6;f-=w*(1-.45*ss(1.2,.2,y));
-  f=smin(f,y-(noise(x*.35,1,z*.35)*.12+noise(x*1.1,3,z*1.1)*.035),.5);if(y>10)f=Math.max(f,1.55+noise(ca*2,y*.6,sa*2)*.35-r);air=f}
+  const rib=1-sabs(noise(ca*3.4+y*.05,y*.10,sa*3.4+9),.32)*2.0;const rib2=1-sabs(noise(ca*8+3,y*.22,sa*8),.36)*2;const w=rib*1.15*ss(13.5,9,y)+rib2*.10+(DET?DET*(rib2-.4)*.03:0)+(DET?(fbm(ca*7,y*.55,sa*7,3)*.05+barkD(x*1.1,y,z*1.1)*.5)*DET:0);
+  let f=y<9?(wallR(y)-r):(1-Math.hypot(r/6.9,(y-9)/5.6))*6.9;f-=w*(1-.45*ss(1.2,.2,y));
+  f=smin(f,y-(noise(x*.35,1,z*.35)*.12+noise(x*1.1,3,z*1.1)*.02*DET),.5);if(y>10)f=Math.max(f,1.55+noise(ca*2,y*.6,sa*2)*.35-r);air=f}
  if(c.fo){const b=boundary(x,z);const out=-b;
   // storm-drain terraces: broken concrete courses + strata + buttress ribs
-  const s=x*.11+z*.13;let w=b+y*.05;const band=(y0,h,d,sd)=>{const m=ss(-.25,.05,noise(x*.13+sd,sd,z*.13));return m*d*ss(y0-h-.07,y0-h+.03,y)*ss(y0+.05,y0-.05,y)};
-  w-=band(3.6,.55,.95,3)+band(6.9,.6,.85,8)+band(10.1,.55,.8,14);w-=(noise(x*.35,y*1.1,z*.35)*.30+fbm(x*.62,y*.8,z*.62,2)*.20);const bt=noise(x*.22+40,0,z*.22);w-=ss(.18,.32,bt)*.75*(1-y*.045);
-  let f=smin(w,y-groundH(x,z)-noise(x*1.3,3,z*1.3)*.04,1.1);f=smax(f,y-13-noise(x*.3,0,z*.3)*.8,.3);
+  const s=x*.11+z*.13;let w=b+y*.05;
+  w-=ss(-.25,.15,noise(x*.13+3,3,z*.13))*.45*ss(2.55,3.45,y)*ss(4.35,3.35,y);if(DET)w+=DET*.040*(ss(.16,.03,Math.abs(y-6.9+noise(x*.2,1,z*.2)*.5))+ss(.16,.03,Math.abs(y-9.3+noise(x*.2,4,z*.2)*.5))+ss(.12,.02,Math.abs(y-1.9+noise(x*.2,7,z*.2)*.4)));w-=noise(x*.33,y*.45,z*.33)*.24+(DET?(noise(x*.9,y*2.4,z*.9)*.032+fbm(x*1.3,y*1.7,z*1.3,2)*.022)*DET:0);const bt=noise(x*.22+40,0,z*.22);w-=ss(.06,.46,bt)*.75*(1-y*.045);
+  let f=smin(w,y-groundH(x,z)-noise(x*1.3,3,z*1.3)*.025*DET,1.1);f=smax(f,y-13-noise(x*.3,0,z*.3)*.8,.3);
   for(const d of drains){const[q]=segd(x,y,z,d.a,d.b);f=smax(f,Math.min(d.r-q,1.9-0),.06)}
   if(out>4.2)f=Math.min(f,4.2-out+.0);air=air>f?air:f}
- if(c.tf){const[d]=pathd(pathF,x,y,z);const rr=1.72+noise(x*.8,y*.8,z*.8)*.28+Math.abs(noise(x*2.2,y*1.2,z*2.2))*.16;air=smax(air,Math.min(rr-d,smin(rr-d,y-noise(x,2,z)*.07,.5)),.35)}
- if(c.tw){const[d]=pathd(pathW,x,y,z);const m=ss(16.5,18.5,x);const rr=1.72+(noise(x*.8,y*.8,z*.8)*.28+Math.abs(noise(x*2.2,y*1.2,z*2.2))*.16)*(1-m)-m*(.10*ss(.80,.92,Math.abs(((x+z*.4)*.55)%1-.5)*2))+m*.06;air=smax(air,smin(rr-d,y+.0-noise(x,2,z)*.07*(1-m),.5-.35*m),.35-.2*m)}
- let wood=9,bone=9,rock=9,wr=.5;const L=c.L;for(let i=0;i<L.length;i++){const p=L[i];const[d,t]=segd(x,y,z,p.a,p.b);const q=d-(p.ra+(p.rb-p.ra)*t);if(p.g===0){if(q<wood)wr=p.ra+(p.rb-p.ra)*t;wood=smin(wood,q,p.k)}else if(p.g===1)bone=smin(bone,q,p.k);else rock=smin(rock,q,p.k)}
- if(wood<1)wood+=barkD(x,y,z)*Math.min(.85,wr*2.1);if(bone<1)bone+=noise(x*2,y*2,z*2)*.03;if(rock<1)rock+=fbm(x*1.3,y*1.3,z*1.3,3)*.13+Math.abs(noise(x*.9,y*.9,z*.9))*.12;
+ if(c.tf){const[d]=pathd(pathF,x,y,z);const rr=1.78+noise(x*.6,y*.6,z*.6)*.20+(DET?(Math.abs(noise(x*2.2,y*1.2,z*2.2))-.2)*.09*DET:0);air=smax(air,smin(rr-d,y-noise(x*.7,2,z*.7)*.05,.5),.35)}
+ if(c.tw){const[d]=pathd(pathW,x,y,z);const m=ss(16.5,18.5,x);const rr=1.78+(noise(x*.6,y*.6,z*.6)*.20+(DET?(Math.abs(noise(x*2.2,y*1.2,z*2.2))-.2)*.09*DET:0))*(1-m)-m*(DET?DET*(.045*ss(.80,.92,Math.abs(((x+z*.4)*.55)%1-.5)*2)-.01):0);air=smax(air,smin(rr-d,y+.0-noise(x*.7,2,z*.7)*.05*(1-m),.5-.35*m),.35-.2*m)}
+ let wood=9,bone=9,rock=9,wr=.5;const L=c.L;for(let i=0;i<L.length;){const h=L[i].h,g=L[i].g,k=L[i].k;let q=9,qr=.5;for(;i<L.length&&L[i].h===h;i++){const p=L[i];const[d,t]=segd(x,y,z,p.a,p.b),r=p.ra+(p.rb-p.ra)*t;if(d-r<q){q=d-r;qr=r}}if(g===0){if(q<wood)wr=qr;wood=smin(wood,q,k)}else if(g===1)bone=smin(bone,q,k);else rock=smin(rock,q,k)}
+ if(DET&&wood<1)wood+=barkD(x,y,z)*Math.min(1,wr*2.6)*DET;if(DET&&bone<1)bone+=noise(x*2,y*2,z*2)*.010*DET;if(rock<1)rock+=noise(x*.6,y*.6,z*.6)*.12+(DET?fbm(x*1.9,y*1.9,z*1.9,2)*.028*DET:0);
  // skull sockets
  if(z<-49&&z>-55&&bone<1){for(const s of[-1,1]){const d=Math.hypot(x+.1-s*.5,(y-1.42)*1.1,(z+50.15)*.8)-.36;bone=smax(bone,-d,.12)}const n=Math.hypot((x+.1)*1.5,y-.95,z+49.35)-.3;bone=smax(bone,-n,.12)}
  const sh=9;
  return[air,wood,bone,rock,sh]}
 export const drains=[{a:[33,1.7,-52],b:[38.6,1.95,-50.8],r:1.35},{a:[-32,1.6,-74],b:[-38,1.8,-75.8],r:1.4},{a:[-12,5.6,-94],b:[-12.7,5.8,-100],r:1.25},{a:[14,1.7,-95],b:[14.7,1.95,-100.5],r:1.4},{a:[-32,5.4,-48],b:[-38,5.6,-47.4],r:1.2}];
-export const field=(x,y,z,c)=>{const p=parts(x,y,z,c);return smin(smin(smin(p[0],p[1],.30),p[2],.12),p[3],.2)};
+export const field=(x,y,z,c)=>{const p=parts(x,y,z,c);return smin(smin(smin(p[0],p[1],.16),p[2],.12),p[3],.16)};
 export function material(x,y,z,n){const c=prep(x,y,z,.3);const[air,wood,bone,rock,sh]=parts(x,y,z,c);const lob=Math.hypot(x,z)<9.5&&z>-9.5&&x<9.5,forest=z<-24;
  const w=[0,0,0,0];const E=d=>Math.exp(-Math.max(d,0)*14);const up=n[1];let wd=E(wood),wb=E(bone),wr=E(rock),wsh=sh<.05?2.2:0,wa=E(air);let tint=[1,1,1],g=.10;
  if(lob){w[0]+=wa*ss(.75,.35,up)*1.1+wd;w[1]+=wa*ss(.35,.8,up)*ss(2,.6,y)}
@@ -93,6 +96,15 @@ export function material(x,y,z,n){const c=prep(x,y,z,.3);const[air,wood,bone,roc
  if(forest&&w[1]>.5){const gx=Math.abs(x-9*Math.sin((z+62)*.085)-7);const m=ss(1.7,.7,gx);tint=tint.map(q=>q*mix(1,.62,m));g+=m*.75}
  if(w[1]>.4&&!forest)g+=.15;let ax=0;if(wd>.25){let bd=9;for(const p of c.L)if(p.g===0){const[d,t]=segd(x,y,z,p.a,p.b);const q=d-(p.ra+(p.rb-p.ra)*t);if(q<bd){bd=q;const dx=Math.abs(p.b[0]-p.a[0]),dy=Math.abs(p.b[1]-p.a[1]),dz=Math.abs(p.b[2]-p.a[2]);ax=dy>Math.max(dx,dz)*.9?0:dx>dz?1:2}}}
  return{w,t:tint.map(q=>clamp(q,0,1.3)),g:clamp(g,0,1),ax}}
+// exact gradient, with a small cache of culled primitive lists
+const pc=(x,y,z)=>{const k=(Math.floor(x)+64)*65536+(Math.floor(y)+16)*256+Math.floor(z)+128;let c=PC.get(k);if(!c){if(PC.size>60000)PC.clear();c=prep(Math.floor(x)+.5,Math.floor(y)+.5,Math.floor(z)+.5,1);PC.set(k,c)}return c};
+export const F=(x,y,z)=>field(x,y,z,pc(x,y,z));export const grad=(x,y,z,e=.02)=>{const c=pc(x,y,z);return[field(x+e,y,z,c)-field(x-e,y,z,c),field(x,y+e,z,c)-field(x,y-e,z,c),field(x,y,z+e,c)-field(x,y,z-e,c)].map(v=>v/(2*e))};
+// Newton steps on to the true surface, then normals from the (richer) shading field
+export function refine(m,steps,nd,ne=.03){for(let i=0;i<m.pos.length;i+=3){let x=m.pos[i],y=m.pos[i+1],z=m.pos[i+2];for(let k=0;k<steps;k++){const g=grad(x,y,z,.01),l=g[0]*g[0]+g[1]*g[1]+g[2]*g[2]||1,s=clamp(F(x,y,z)/l,-.04,.04);x-=g[0]*s;y-=g[1]*s;z-=g[2]*s}m.pos[i]=x;m.pos[i+1]=y;m.pos[i+2]=z}
+ const o=DET;DET=nd;for(let i=0;i<m.pos.length;i+=3){const n=V.norm(grad(m.pos[i],m.pos[i+1],m.pos[i+2],ne));m.nor[i]=n[0];m.nor[i+1]=n[1];m.nor[i+2]=n[2]}DET=o;return m}
 export function buildOrganic(h=.12){const m=surfaceNets(field,[-45.5,-2.4,-108],[45.5,16.2,10],h,prep);
  // drop unseen outer skin
  const{pos,idx}=m,out=[];for(let i=0;i<idx.length;i+=3){let x=0,y=0,z=0;for(let k=0;k<3;k++){const a=idx[i+k]*3;x+=pos[a]/3;y+=pos[a+1]/3;z+=pos[a+2]/3}if(z>-20&&x>24.12)continue;if(z<-20){const b=boundary(x,z);if(y>11&&b<-3)continue;if(b<-4&&y<11&&pathd(pathF,x,y,z)[0]>3.2&&!drains.some(d=>segd(x,y,z,d.a,d.b)[0]<2.2))continue}if(y>15.9)continue;out.push(idx[i],idx[i+1],idx[i+2])}m.idx=out;return m}
+
+// radius of the limb a surface point sits on (99 = ground, wall, rock)
+export const limbRadius=(x,y,z)=>{const c=pc(x,y,z);let b=.12,r=99;for(const p of c.L)if(p.g!==2){const[d,t]=segd(x,y,z,p.a,p.b),q=p.ra+(p.rb-p.ra)*t;if(d-q<b){b=d-q;r=q}}return r};

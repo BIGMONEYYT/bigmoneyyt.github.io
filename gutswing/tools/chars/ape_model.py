@@ -1,18 +1,21 @@
 from sculpt import *
-# ---- bind pose joints (right side, +x). origin = head tracking point
-J=dict(head=V(0,-.085,.045),neck=V(0,-.19,.075),chest=V(0,-.37,.085),spine=V(0,-.53,.075),hips=V(0,-.67,.065),
- clav=V(.05,-.215,.045),shoulder=V(.225,-.250,.055),elbow=V(.468,-.500,.070),wrist=V(.690,-.768,.035),
- thigh=V(.095,-.70,.04),knee=V(.185,-.76,-.135),ankle=V(.165,-.93,-.045),toe=V(.18,-.955,-.16))
-armF=nrm(J['wrist']-J['elbow'])
-HF=nrm(armF+V(-.05,-.02,-.03)); HN=nrm(np.cross(np.cross(HF,V(.70,.70,.05)),HF)); HS=np.cross(HN,HF)   # finger dir, back-of-hand, thumb side
-PALM=J['wrist']+HF*.088
-def H(f,n,s): return PALM+HF*f+HN*n+HS*s
-FING={}  # finger joints in hand coords (f,n,s): base, mid, tip, end
-FING['i']=[(.052,.006,.027),(.096,.010,.034),(.130,.002,.038),(.158,-.012,.040)]
-FING['m']=[(.050,.006,-.027),(.094,.010,-.032),(.128,.002,-.035),(.155,-.012,-.036)]
-FING['t']=[(-.030,-.010,.036),(.002,-.018,.068),(.034,-.024,.086),(.060,-.029,.094)]
-HANDK=1.13; HEADK=1.13; HEADC=V(0,-.035,.05)
-for f in FING: FING[f]=[H(*q) for q in FING[f]]
+# ---- bind pose joints (right side, +x). origin = head tracking point. Legless: the body ends in a rounded base at y = -.485
+class Rig:
+    """joints + hand frame of one creature; claw() and build_char.py work from this alone"""
+    def __init__(s,J,fing,handk,bend=V(-.05,-.02,-.03),back=V(.70,.70,.05),wp=.088,lift=.0,drop=0.):
+        s.J=J; s.S,s.E,s.W=J['shoulder'],J['elbow'],J['wrist']; s.A=nrm(s.W-s.E); s.U=nrm(s.E-s.S); s.LU=np.linalg.norm(s.E-s.S); s.LA=np.linalg.norm(s.W-s.E); s.k=handk
+        s.HF=nrm(s.A+bend); s.HN=nrm(np.cross(np.cross(s.HF,back),s.HF)); s.HS=np.cross(s.HN,s.HF)   # finger dir, back-of-hand, thumb side
+        s.PALM=s.W+s.HF*wp-s.HN*drop; s.lift=lift; s.ANCHOR=s.PALM+s.HN*lift      # the pose point: contact sphere (r .05) centred here just reaches the palm skin
+        s.FING={k:[s.H(*q) for q in v] for k,v in fing.items()}; s.FJ={k:[s.sc(q) for q in v] for k,v in s.FING.items()}
+    def H(s,f,n,t): return s.PALM+s.HF*f+s.HN*n+s.HS*t
+    def sc(s,p): return s.PALM+(np.array(p)-s.PALM)*s.k
+J=dict(head=V(0,-.085,.045),neck=V(0,-.19,.075),chest=V(0,-.285,.080),spine=V(0,-.355,.075),hips=V(0,-.415,.070),
+ clav=V(.05,-.215,.045),shoulder=V(.222,-.250,.055),elbow=V(.468,-.500,.070),wrist=V(.690,-.768,.035))
+HANDK=.925; HEADK=1.13; HEADC=V(0,-.035,.05)
+RG=Rig(J,dict(i=[(.052,.006,.027),(.096,.010,.034),(.130,.002,.038),(.158,-.012,.040)],
+ m=[(.050,.006,-.027),(.094,.010,-.032),(.128,.002,-.035),(.155,-.012,-.036)],
+ t=[(-.030,-.010,.036),(.002,-.018,.068),(.034,-.024,.086),(.060,-.029,.094)]),HANDK,lift=.017)
+armF,HF,HN,HS,PALM,H,FING=RG.A,RG.HF,RG.HN,RG.HS,RG.PALM,RG.H,RG.FING
 
 def mats(m,rot=False):
     hide=(.50,.485,.47) if not rot else (.40,.41,.36)
@@ -95,24 +98,31 @@ def head(m,rot=False):
     m.ell((0,-.028,-.095),(.0945,.108,.068),'skin',op='p',k=.010) if False else None
 
 def torso(m,headless=False):
+    """barrel chest running down into one smooth rounded base, like a hanging punch bag with a gorilla's back"""
     f=lambda *fl,**k:m.flow('fur',fl,**k)
-    m.cone((0,-.222,.105) if headless else (0,-.02,.060),(0,-.21,.080),.105 if headless else .088,.120 if headless else .125,f(0,-1,.2) if not headless else f(0,-.5,-1),k=.05)
+    m.cone((0,-.222,.105) if headless else (0,-.02,.060),(0,-.21,.080),.105 if headless else .088,.120 if headless else .122,f(0,-1,.2) if not headless else f(0,-.5,-1),k=.05)
     if headless: m.ell((0,-.212,.125),(.115,.050,.085),f(0,-.4,-1),k=.09)
-    m.ell((0,-.370,.080),(.190,.195,.150),f(0,-1,.1),k=.06)
-    m.ell((0,-.545,.055),(.170,.150,.146),f(0,-1,0),k=.07)
-    m.ell((0,-.670,.074),(.150,.088,.118),f(0,-1,.1),k=.06)
+    m.ell((0,-.300,.083),(.184,.140,.146),f(0,-1,.1),k=.05)
+    m.ell((0,-.366,.072),(.152,.114,.130),f(0,-1,0),k=.045)
     s0=len(m.P)
     m.cone((.02,-.075,.095) if not headless else (.03,-.200,.115),(.185,-.205,.070),.062,.068,f(.8,-.6,.2),k=.05 if not headless else .10)   # trapezius
-    m.cone((.195,-.300,.105),(.095,-.560,.100),.078,.045,f(-.25,-1,.1),k=.05)   # lat
-    m.ell((.082,-.290,-.050),(.096,.070,.048),'skin2',k=.040,R=euler(0,-22,-14))   # pec
-    m.ell((.050,-.445,-.068),(.050,.042,.030),'skin2',k=.045); m.ell((.046,-.525,-.074),(.048,.044,.026),'skin2',k=.045)   # belly blocks
+    m.cone((.180,-.275,.105),(.085,-.405,.095),.074,.040,f(-.35,-1,.05),k=.04)   # lat, wrapping under
+    m.ell((.080,-.282,-.046),(.092,.062,.046),'skin2',k=.036,R=euler(0,-22,-14))   # pec
+    m.ell((.043,-.378,-.040),(.050,.038,.030),'skin2',k=.040)                      # belly
     m.tube((.0,-.205,-.030),(.09,-.185,-.040),(.19,-.215,.005),.013,.014,.013,f(.9,-.3,-.2),k=.03)    # clavicle
-    m.ell((.105,-.27,.185),(.085,.105,.045),f(.1,-1,.1),k=.05)    # scapula
-    m.tube((.085,-.355,-.085),(.15,-.40,-.05),(.175,-.40,.02),.004,.005,.003,f(0,-1,0),k=.03,op='s') # under pec
+    m.ell((.102,-.262,.178),(.082,.090,.045),f(.1,-1,.1),k=.05)    # scapula
+    m.ell((.075,-.375,.150),(.070,.062,.045),f(-.1,-1,-.1),k=.05)  # loin
+    m.tube((.085,-.338,-.078),(.135,-.350,-.045),(.170,-.340,.02),.004,.005,.003,f(-.2,-1,0),k=.026,op='s') # under pec
+    # hide locks sweeping under to the point of the base: the body is finished, not cut
+    rng=np.random.RandomState(9)
+    for i in range(13):
+        a=(i+.5)/13*np.pi-np.pi/2; r=.128+.010*rng.rand(); b=V(r*np.cos(a)*1.12,-.352+.018*(i%2)-.004*np.cos(2*a),.072+r*np.sin(a)*1.02)
+        e=V(.058*np.cos(a),-.459-.006*rng.rand(),.070+.060*np.sin(a)); c=V(.140*np.cos(a),-.432,.071+.130*np.sin(a))
+        m.tube(b,c,e,.024,.022,.004,f(*(e-b+V(-.0,-.02,0))),k=.020)
     m.mirrored(s0)
-    m.tube((0,-.225,.215),(0,-.42,.270),(0,-.62,.190),.006,.010,.004,f(0,-1,.1),k=.05,op='s')   # spine furrow
-    m.tube((0,-.245,-.085),(0,-.33,-.125),(0,-.56,-.105),.003,.005,.003,'skin2',k=.025,op='s')     # sternum line
-    m.ell((0,-.36,-.13),(.150,.135,.085),'skin2',op='p',k=.022); m.ell((0,-.49,-.13),(.095,.120,.085),'skin2',op='p',k=.022)
+    m.tube((0,-.225,.212),(0,-.32,.258),(0,-.425,.205),.005,.009,.002,f(0,-1,.1),k=.045,op='s')   # spine furrow
+    m.tube((0,-.240,-.080),(0,-.30,-.115),(0,-.410,-.072),.003,.005,.003,'skin2',k=.022,op='s')     # sternum line
+    m.ell((0,-.335,-.125),(.146,.112,.095),'skin2',op='p',k=.020)
     m.ell((.16,-.235,-.02),(.05,.04,.045),f(.6,-1,-.1),k=.04); m.ell((-.16,-.235,-.02),(.05,.04,.045),f(-.6,-1,-.1),k=.04)
     
 def arm(m,upto=None):
@@ -130,19 +140,19 @@ def arm(m,upto=None):
     m.cone(E,E+A*.13,.060,.070,fa,k=.035)
     m.ell(E+A*.105+out*.018,(.058,.118,.064),fa,k=.03,R=basis(y=A,x=out)) # brachioradialis / extensors
     m.ell(E+A*.110-out*.020,(.050,.115,.058),fa,k=.03,R=basis(y=A,x=out)) # flexors
-    m.cone(E+A*.13,W-A*.02,.069,.046,fa,k=.03)
+    m.cone(E+A*.13,W-A*.02,.067,.0385,fa,k=.03)
     # hair skirt hanging off the outer forearm, swept to the wrist
     rng=np.random.RandomState(4)
     for i in range(9):   # hair skirt on the outer forearm: overlapping locks that lie down towards the wrist
-        t=.030+.021*i; a_=(-1)**i*.012+rng.uniform(-.008,.008); l=.085+.02*rng.rand(); b=E+A*t-HS*.040+HN*(.012+a_)
-        m.cone(b,b+A*l-HS*(.016-.0012*i+.012*rng.rand())+HN*(.004+a_*.8),(.034-.0014*i),.004,f(A-HS*.25+HN*.05),k=.030)
+        t=.030+.021*i; a_=(-1)**i*.012+rng.uniform(-.008,.008); l=.085+.02*rng.rand(); b=E+A*t-HS*(.040-.0010*i)+HN*(.012+a_)
+        m.cone(b,b+A*l-HS*(.016-.0012*i+.012*rng.rand())+HN*(.004+a_*.8),(.033-.0017*i),.004,f(A-HS*.25+HN*.05),k=.030)
     for i in range(6):   # locks over the top of the forearm
-        t=.06+.036*i; a_=(-1)**i*.020; b=E+A*t+HN*.036+HS*a_; m.cone(b,b+A*.085+HN*.006+HS*a_*.3,.032-.0015*i,.005,f(A+HN*.05),k=.028)
+        t=.06+.036*i; a_=(-1)**i*.020; b=E+A*t+HN*(.036-.0012*i)+HS*a_; m.cone(b,b+A*.080+HN*.003+HS*a_*.3,.031-.0022*i,.005,f(A+HN*.05),k=.028)
     b=E-bic*.030; m.cone(b,b-bic*.034+A*.060,.036,.005,f(A-bic*.4),k=.035)   # elbow tuft
     m.cone(S+U*.01+out*.055,S+U*.135+out*.074,.050,.005,f(U+out*.25),k=.035) # shoulder mantle tufts
     m.cone(S+U*.02+out*.03+fwd*.05,S+U*.140+out*.045+fwd*.058,.040,.004,f(U+out*.15+fwd*.1),k=.03)
     m.cone(S+U*.02+out*.03-fwd*.05,S+U*.140+out*.045-fwd*.062,.040,.004,f(U+out*.15-fwd*.1),k=.03)
-    m.cone(W-A*.035,W+HF*.012,.0445,.0405,f(A),k=.02)
+    m.cone(W-A*.035,W+HF*.012,.0375,.0345,f(A),k=.02)
     m.end(k=.045)
 def hand(m):
     fh=m.flow('fur',HF,ls=.6)
@@ -176,42 +186,28 @@ def hand(m):
     # fur creeping over the back of the hand
     m.cone(H(-.090,.004,0),H(-.034,.013,.0),.036,.027,fh,k=.022,mk=1.4)
     for s_,l,w in((.026,-.012,.013),(.010,.012,.0135),(-.008,.004,.0135),(-.025,-.004,.013),(.018,.002,.010),(-.017,.010,.010),(.001,.016,.010)): m.cone(H(-.056,.015,s_),H(l,.0270,s_*1.12),w,.0025,fh,k=.010,mk=1.5)
-def leg(m):
-    f=lambda d,**k:m.flow('fur',d,**k)
-    T,K,A,O=J['thigh'],J['knee'],J['ankle'],J['toe']
-    m.begin()
-    m.cone(T,K,.092,.062,f(K-T+V(0,-.05,0)),k=.04); m.ell((T+K)/2+V(.012,-.025,0),(.07,.07,.09),f(K-T+V(0,-.06,0)),k=.04)
-    m.cone(K,A,.057,.040,f(V(0,-1,.2)),k=.03); m.ell(K+(A-K)*.35+V(0,0,.028),(.045,.065,.045),f(V(0,-1,.2)),k=.03)
-    m.cone(K+V(.02,-.03,.02),K+V(.05,-.12,.06),.035,.004,f(V(.2,-1,.4)),k=.03)
-    m.end(k=.085)
-    m.begin()
-    m.cone(A+V(0,-.012,.012),V(.172,-.952,-.095),.036,.031,'skin',k=.015)
-    for q,e,r in((V(.197,-.957,-.115),V(.216,-.966,-.190),.0205),(V(.160,-.957,-.120),V(.160,-.966,-.202),.0215),(V(.140,-.955,-.060),V(.082,-.964,-.120),.0215)):
-        m.cone(q,e,r+.001,r-.003,'skin',k=.012); ax=nrm(e-q); m.ell(e+V(0,.0115,0)+ax*.003,(.0115,.0065,.0155),'nail',k=.001,R=basis(y=V(0,1,0)+ax*.35,z=ax))
-    m.ell(V(.17,-.972,-.08),(.036,.012,.06),'palm',k=.012)
-    m.end(k=.016)
 def paints(m):
     f=m.names
     # face skin plate and bare chest: crisp hairline, no geometry change
     m.ell((0,-.030,-.105),(.088,.098,.075),'skin',op='p',k=.012)
     m.ell((0,-.070,-.135),(.064,.055,.075),'skin2',op='p',k=.014)
-def claw(m):
+def claw(m,g=RG,hk=.82,fur='fur',tk=1.):
     """what is left after sever(): torn sleeve of meat, bare humerus, radius/ulna, three splintered bone claws. right side"""
-    S,E,W=J['shoulder'],J['elbow'],J['wrist']; U=nrm(E-S); A=nrm(W-E); L=np.linalg.norm(E-S)
+    S,E,W,U,A,L,HF,HN,HS=g.S,g.E,g.W,g.U,g.A,g.LU,g.HF,g.HN,g.HS; H=lambda f,n,t:g.PALM+(HF*f+HN*n+HS*t)*hk
     fwd=V(0,0,-1.); bic=nrm(np.cross(np.cross(U,fwd),U)); out=nrm(np.cross(U,fwd)); out*=np.sign(out[1])
     rng=np.random.RandomState(7); f=lambda d,**k:m.flow('fur',d,**k)
     m.begin()
-    m.cone(S+U*L*.36,S+U*L*.56,.070,.056,'meat',k=.01)
-    m.ell(S+U*L*.60+bic*.012,(.040,.035,.038),'flesh',k=.03,R=basis(y=U,x=out))
+    m.cone(S+U*L*.36,S+U*L*.56,.070*tk,.056*tk,'meat',k=.01)
+    m.ell(S+U*L*.60+bic*.012,(.040*tk,.035,.038*tk),'flesh',k=.03*tk,R=basis(y=U,x=out))
     for i in range(11): # torn muscle bundles and skin flaps round the rim
-        a=i/11*2*np.pi+rng.uniform(-.15,.15); d=out*np.cos(a)+bic*np.sin(a); l=.05+.075*rng.rand()**1.4; b=S+U*L*(.44+.03*rng.rand())+d*.050
+        a=i/11*2*np.pi+rng.uniform(-.15,.15); d=out*np.cos(a)+bic*np.sin(a); l=.05+.075*rng.rand()**1.4; b=S+U*L*(.44+.03*rng.rand())+d*.050*tk
         e=b+U*l+d*rng.uniform(-.018,.022)+np.cross(U,d)*rng.uniform(-.015,.015)
-        m.tube(b,b+U*l*.6+d*.012,e,.021,.013,.0025,('flesh','meat','flesh','fat')[i%4],k=.010)
+        m.tube(b,b+U*l*.6+d*.012,e,.021*tk,.013*tk,.0025,('flesh','meat','flesh','fat')[i%4],k=.010)
     for i in range(6): # hide flaps still holding on
-        a=i/6*2*np.pi+.4+rng.uniform(-.2,.2); d=out*np.cos(a)+bic*np.sin(a); b=S+U*L*.42+d*.066
-        m.tube(b,b+U*.05+d*.012,b+U*(.07+.05*rng.rand())+d*rng.uniform(-.005,.022),.020,.014,.003,f(U),k=.012)
+        a=i/6*2*np.pi+.4+rng.uniform(-.2,.2); d=out*np.cos(a)+bic*np.sin(a); b=S+U*L*.42+d*.066*tk
+        m.tube(b,b+U*.05+d*.012,b+U*(.07+.05*rng.rand())+d*rng.uniform(-.005,.022),.020*tk,.014*tk,.003,f(U),k=.012)
     for i in range(3):
-        a=i*2.1+.5; d=out*np.cos(a)+bic*np.sin(a); m.tube(S+U*L*.5+d*.03,S+U*L*.75+d*.034,E-A*.0+d*.022,.0075,.0045,.0045,'sinew',k=.010)
+        a=i*2.1+.5; d=out*np.cos(a)+bic*np.sin(a); m.tube(S+U*L*.5+d*.03*tk,S+U*L*.75+d*.034*tk,E-A*.0+d*.022,.0075,.0045,.0045,'sinew',k=.010)
     m.end(k=.0)
     m.begin()
     m.cone(S+U*L*.4,E-U*.05,.0205,.0185,'bone',k=.01)                       # humerus
@@ -225,7 +221,8 @@ def claw(m):
     m.tube(E+A*.03+ax*.01,E+A*La*.45+out*.006,E+A*La*.7-ax*.012,.012,.0085,.003,'flesh',k=.012)     # last muscle strip
     m.tube(E+A*.02-ax*.018+out*.012,E+A*La*.4-ax*.03+out*.016,W-ax*.012+out*.008,.006,.0035,.004,'sinew',k=.006)
     m.tube(E+A*.10+ax*.026,E+A*La*.6+ax*.046,W+ax*.016-HN*.008,.0045,.003,.004,'sinew',k=.006)
-    for q,r in((H(-.062,.004,.016),.0195),(H(-.060,.004,-.013),.0195),(H(-.040,.004,.028),.017),(H(-.036,.006,.002),.0195),(H(-.040,.002,-.024),.017)): m.ell(q,(r*.85,r*1.05,r),'bone',k=.006,R=basis(y=HF,x=HN)) # carpals
+    m.cone(W-A*.01,g.PALM-HF*.03,.0150,.0140,'bone',k=.01)
+    for q,r in((H(-.080,.004,.016),.0195),(H(-.078,.004,-.013),.0195),(H(-.056,.004,.012),.0195),(H(-.054,.004,-.013),.0195),(H(-.040,.004,.028),.017),(H(-.036,.006,.002),.0195),(H(-.040,.002,-.024),.017)): m.ell(q,(r*.85*hk,r*1.05*hk,r*hk),'bone',k=.006,R=basis(y=HF,x=HN)) # carpals
     m.ell(H(-.045,-.006,.0),(.014,.030,.030),'flesh',k=.012,R=basis(y=HF,x=HN))
     # claws: knuckly metacarpal then a long hooked splinter, contact point stays at the palm centre
     for a,b,c,d,r in((H(-.030,.004,.016),H(.040,.014,.024),H(.105,.012,.030),H(.178,-.052,.034),.0150),(H(-.030,.004,-.014),H(.038,.014,-.024),H(.100,.012,-.034),H(.168,-.052,-.040),.0150),(H(-.040,.0,.030),H(.0,-.008,.066),H(.040,-.012,.094),H(.090,-.050,.100),.0140)):
@@ -237,25 +234,25 @@ def claw(m):
     for i in range(3): 
         a=i*2.1; d=out*np.cos(a)+bic*np.sin(a); m.cone(S+U*L*.66+d*.012,S+U*L*.74+d*.028,.009,.001,'bone',k=.006)
     m.end(k=.006)
-    m.ell(S+U*L*.70,(.050,.075,.050),'gorebone',op='p',k=.030,mk=2.2,R=basis(y=U,x=out)); m.ell(E+A*.05,(.028,.05,.034),'gorebone',op='p',k=.012,mk=3,R=basis(y=A,x=out)); m.ell(H(-.02,-.012,0),(.026,.055,.06),'gorebone',op='p',k=.020,mk=2.2,R=basis(y=HF,x=HN))
+    m.ell(S+U*L*.70,(.050*tk,.075,.050*tk),'gorebone',op='p',k=.030,mk=2.2,R=basis(y=U,x=out)); m.ell(E+A*.05,(.028,.05,.034),'gorebone',op='p',k=.012,mk=3,R=basis(y=A,x=out)); m.ell(H(-.02,-.012,0),(.026,.055,.06),'gorebone',op='p',k=.020,mk=2.2,R=basis(y=HF,x=HN))
     for q in(H(.178,-.052,.034),H(.168,-.052,-.040),H(.090,-.050,.100)): m.ell(q,.030,'gorebone',op='p',k=.020,mk=2)
 def rot_parts(m):
     """infected: ribs through the right flank, chewed left forearm, bracket fungus, split cheek"""
-    c=V(.125,-.375,-.035)
-    m.ell(c,(.104,.136,.112),'rim',op='p',k=.016,R=euler(0,-35,0),mk=2.5)
-    m.ell(c,(.090,.120,.095),'meat',k=.018,op='s',R=euler(0,-35,0),mk=2)
-    m.ell((.03,-.37,.03),(.125,.13,.09),'flesh',k=.01)
-    for i in range(6):
-        y=-.272-.040*i; w=.158-.004*abs(i-2)
-        m.tube((.020,y-.022,-.098+.006*i),(.150,y-.018,-.145+.008*i),(w+.018,y+.014,.020),.0088,.0098,.0100,'bone',k=.004)
-    m.tube((.150,-.33,-.052),(.10,-.36,-.090),(.06,-.44,-.075),.006,.004,.007,'sinew',k=.008); m.tube((.155,-.41,-.03),(.11,-.38,-.085),(.07,-.31,-.09),.006,.0035,.007,'sinew',k=.008)
+    c=V(.122,-.318,-.030)
+    m.ell(c,(.104,.108,.112),'rim',op='p',k=.016,R=euler(0,-35,0),mk=2.5)
+    m.ell(c,(.090,.094,.095),'meat',k=.018,op='s',R=euler(0,-35,0),mk=2)
+    m.ell((.03,-.32,.03),(.120,.105,.088),'flesh',k=.01)
+    for i in range(5):
+        y=-.236-.036*i; w=(.156,.160,.156,.146,.130)[i]
+        m.tube((.020,y-.022,-.092+.010*max(0,i-1)),(.150-.006*i,y-.018,-.140+.012*i),(w+.018,y+.014,.020),.0088,.0098,.0100,'bone',k=.004)
+    m.tube((.150,-.27,-.052),(.10,-.30,-.090),(.06,-.38,-.065),.006,.004,.007,'sinew',k=.008); m.tube((.150,-.35,-.02),(.11,-.32,-.085),(.07,-.25,-.09),.006,.0035,.007,'sinew',k=.008)
     m.ell(c+V(.02,.02,-.03),(.07,.09,.07),'gorebone',op='p',k=.03,mk=3)
     def shelf(p,n,r,mt='fungus'):
         r=r*1.35
         n=nrm(n); up=V(0,1,0); R=basis(y=up+n*.25,z=n)
         m.ell(np.array(p)+n*r*.35,(r,r*.24,r*.80),mt,k=.007,R=R); m.ell(np.array(p)+n*r*.42+up*r*.10,(r*.72,r*.20,r*.58),'fungus2',k=.005,R=R)
         m.torus(np.array(p)+n*r*.35-up*r*.02,r*.72,r*.10,'fungus2',k=.004,R=R)
-    for p,n,r in(((-.235,-.165,.075),(-.6,.3,.5),.050),((-.265,-.215,.10),(-.7,0,.6),.040),((-.215,-.135,.03),(-.6,.6,-.1),.034),((-.285,-.255,.055),(-1,.1,.1),.032),((-.06,.135,.10),(-.7,.6,.3),.034),((-.095,.095,.085),(-1,.2,.3),.042),((-.112,.050,.095),(-1,0,.4),.032),((.07,-.32,.225),(.3,.1,1),.044),((.105,-.37,.215),(.5,0,1),.036),((.05,-.40,.225),(.1,-.1,1),.030)): shelf(p,n,r)
+    for p,n,r in(((-.235,-.165,.075),(-.6,.3,.5),.050),((-.265,-.215,.10),(-.7,0,.6),.040),((-.215,-.135,.03),(-.6,.6,-.1),.034),((-.285,-.255,.055),(-1,.1,.1),.032),((-.06,.135,.10),(-.7,.6,.3),.034),((-.095,.095,.085),(-1,.2,.3),.042),((-.112,.050,.095),(-1,0,.4),.032),((.07,-.30,.222),(.3,.1,1),.042),((.110,-.345,.195),(.5,0,1),.034),((.05,-.375,.205),(.1,-.1,1),.028)): shelf(p,n,r)
     rng=np.random.RandomState(3)
     for i in range(16):
         p=V(-.20+rng.uniform(-.075,.075),-.20+rng.uniform(-.09,.03),-.035+rng.uniform(-.02,.03)); m.ell(p,rng.uniform(.007,.015),'spore',k=.004)
@@ -265,11 +262,10 @@ def rot_parts(m):
     m.ell(q,(.036,.078,.040),'meat',k=.012,op='s',R=basis(y=A,x=hn),mk=2)
     m.tube(E+A*.06+hs*.010+hn*.006,E+A*.16+hn*.020+hs*.012,E+A*.27+hn*.004,.013,.0115,.013,'bone',k=.005); m.tube(E+A*.06-hs*.020+hn*.004,E+A*.16+hn*.006-hs*.020,E+A*.27-hs*.010,.012,.0105,.012,'bone',k=.005)
     m.tube(E+A*.09+hn*.030,E+A*.15+hn*.026-hs*.01,E+A*.24+hn*.026,.006,.003,.006,'sinew',k=.008)
-def ape(rot=False,parts=('head','torso','arm','hand','leg'),headless=False):
+def ape(rot=False,parts=('head','torso','arm','hand'),headless=False):
     m=Model(); mats(m,rot)
     if 'torso' in parts: torso(m,headless)
     s=len(m.P)
-    if 'leg' in parts: leg(m)
     if 'arm' in parts: arm(m)
     if 'hand' in parts: h0=len(m.P); hand(m); m.scale(h0,PALM,HANDK)
     m.mirrored(s)
@@ -281,11 +277,9 @@ def clawmodel(rot=False):
     m=Model(); mats(m,rot); claw(m); return m
 if __name__=='__main__':
     import sys
-    tint=(.95,.40,.20); z=(460,480); ims=[]
-    if 'face' in sys.argv: m=ape(); fc=(0,-.02,0); ims+=[render(m,(.6,.05,-.8),fc,26,z,tint),render(m,(-.1,-.1,-1),fc,26,z,tint)]
-    if 'claw' in sys.argv:
-        m=clawmodel(); q=(J['shoulder']+J['wrist'])/2+V(.06,-.05,0); ims+=[render(m,q+V(.1,.25,-1.25),q,30,z,tint),render(m,q+V(.4,.2,1.1),q,30,z,tint)]
-        ims+=[render(m,PALM+HS*.5+HN*.3,PALM,30,z,tint)]
-    if 'rot' in sys.argv:
-        m=ape(True); c=(0,-.42,0); tint=(.55,.42,.30); ims+=[render(m,(.9,-.3,-2.1),c,28,z,tint),render(m,(-1.2,0,-1.9),c,28,z,tint),render(m,(.5,.05,-.8),(0,-.03,0),26,z,tint),render(m,(-.8,.3,2),c,28,z,tint)]
-    sheet(ims,len(ims) if len(ims)<5 else 3,'shots/s_x.png')
+    tint=(.95,.40,.20); z=(460,480); c=(0,-.25,.03); r='rot' in sys.argv; m=ape(r)
+    if r: tint=(.55,.42,.30)
+    ims=[render(m,q,c,28,z,tint) for q in((0,-.2,-2.2),(1.5,0,-1.7),(2.2,-.2,.05),(-1.1,.1,1.9),(.6,-1.6,-1.3))]+[render(ape(r,parts=('torso','arm','hand'),headless=True),(.3,.9,-.9),c,34,z,tint)]
+    ims+=[render(m,PALM+HN*.55-HS*.1,PALM+HF*.02,22,z,tint),render(m,PALM-HN*.55+HS*.15,PALM+HF*.02,22,z,tint),render(clawmodel(r),PALM+HS*.7+HN*.5-HF*.2,PALM-HF*.08,38,z,tint)]
+    sheet(ims,3,'shots/s_ape%s.png'%('_rot' if r else ''))
+    g=np.stack(np.meshgrid(np.linspace(-.25,.25,101),np.linspace(-.52,-.44,81),np.linspace(-.15,.3,91),indexing='ij'),-1).reshape(-1,3).astype('f4'); P,M=m.pack(); d=np.zeros(len(g),'f4'); L.evalpts(fp(P),len(P),fp(M),fp(g),len(g),fp(d),None); print('base y',g[d<0][:,1].min())

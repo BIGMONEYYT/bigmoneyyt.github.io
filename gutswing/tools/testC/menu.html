@@ -1,0 +1,10 @@
+<!doctype html><style>body{margin:0;background:#000}</style><script type="importmap">{"imports":{"three":"/gutswing/vendor/three.module.min.js","three-mesh-bvh":"/gutswing/vendor/three-mesh-bvh.js"}}</script><canvas id=c></canvas>
+<script type=module>
+import * as THREE from 'three';import {createMenu} from '/gutswing/js/menu.js';import {MONSTERS} from '/gutswing/js/monster-list.js';
+const r=new THREE.WebGLRenderer({canvas:c,antialias:true,preserveDrawingBuffer:true});r.setSize(1200,1080);const s=new THREE.Scene();s.background=new THREE.Color(0x1a1512);s.fog=new THREE.FogExp2(0x120e0c,.02);const cam=new THREE.PerspectiveCamera(54,1200/1080,.05,100);
+const val={volume:6},ls=[];const settings={get:k=>val[k],set:(k,v)=>{val[k]=v;ls.forEach(f=>f())},on:(k,f)=>ls.push(f)};const log=[];window.log=log;
+window.st={isMonster:false,kind:null,canBecome:true,reason:'',monsters:MONSTERS};
+const m=createMenu({scene:s,settings,audio:{play:n=>log.push('snd:'+n)},getState:()=>st,onBecome:k=>log.push('become:'+k),onGorilla:()=>log.push('gorilla'),onStump:()=>log.push('stump')});
+const head=new THREE.Vector3(0,1.6,0),q=new THREE.Quaternion();Object.assign(window,{THREE,m,head,q,val,cam,r,s,settings});
+window.view=()=>{cam.position.copy(head);cam.lookAt(m.group.position.x,m.group.position.y+.03,m.group.position.z);r.render(s,cam);return r.info.render.calls+' draws '+r.info.render.triangles+' tris'};
+window.ready=1</script>

@@ -1,4 +1,4 @@
-const G=await import('/bigmoneyyt.github.io/gutswing/js/gore.js'); await G.loadGore(); const s=mkscene(false); s.children.forEach(o=>{if(o.isDirectionalLight)o.position.set(2.2,4,2.6)}); const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const G=await import('/bigmoneyyt.github.io/gutswing/r/4/js/gore.js'); await G.loadGore(); const s=mkscene(false); s.children.forEach(o=>{if(o.isDirectionalLight)o.position.set(2.2,4,2.6)}); const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const wm=new THREE.MeshStandardMaterial({color:0x6a6a5c,roughness:.9}); const w1=new THREE.Mesh(new THREE.BoxGeometry(6,4,.1),wm); w1.position.set(0,2,-1.65); s.add(w1); const w2=new THREE.Mesh(new THREE.BoxGeometry(.1,4,6),wm); w2.position.set(-1.85,2,1.3); s.add(w2);
 const planes=[[V(0,1,0),0],[V(0,0,1),-1.6],[V(1,0,0),-1.8],[V(-1,0,0),-8],[V(0,0,-1),-8]];
 const world={killY:-20,raycast(o,d,m){let b=null;for(const [n,c] of planes){const dn=d.dot(n);if(dn>=-1e-6)continue;const t=(c-o.dot(n))/dn;if(t>=0&&t<=m&&(!b||t<b.distance))b={point:o.clone().addScaledVector(d,t),normal:n.clone(),distance:t,faceIndex:0};}return b;}};
