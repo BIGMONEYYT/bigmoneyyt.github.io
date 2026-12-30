@@ -51,7 +51,7 @@ label{display:block;font-weight:600}input[type=range]{width:100%;height:44px;acc
 <div class="ctl"><label for="bpm">Speed <span id="bv"></span><input id="bpm" type="range" min="60" max="180"></label>
 <label for="sw">Swing <span id="sv"></span><input id="sw" type="range" min="0" max="60"></label><label for="ec">Echo <span id="ev"></span><input id="ec" type="range" min="0" max="70"></label></div><button id="tap" style="background:#17130a;color:#fff;width:100%;margin-bottom:8px">Tap here to the beat to set the speed</button>
 <div class="acts"><button id="rnd">Random</button><button id="undo">Undo</button><button id="clr">Clear</button></div>
-<h2>Sound kit</h2><div class="pre" id="kit"></div><h2>My saved beats</h2><div class="acts" id="slots" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><button id="svm" style="background:#fff;color:#17130a;width:100%;margin-top:8px" aria-pressed="false">Save this beat</button>
+<h2>Sound kit</h2><div class="pre" id="kit"></div><h2>My saved beats</h2><div class="acts" id="slots" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><button id="chn" style="background:#17130a;color:#fff;width:100%;margin-top:8px" aria-pressed="false">Play my saved beats as a song</button><button id="svm" style="background:#fff;color:#17130a;width:100%;margin-top:8px" aria-pressed="false">Save this beat</button>
 <h2>Start from a groove</h2><div class="pre" id="pre"></div>
 <p>No sound on an iPhone? Flip the silent switch off and turn the volume up. Your last beat is remembered on this device.</p>
 </main>
@@ -62,7 +62,7 @@ const P={'House':[120,0,['x...x...x...x...','....x.......x...','..x...x...x...x.
 'Trap':[142,0,['x.....x....x....','........x.......','x.x.xxx.x.x.xxxx','........x.......','x...............','....x.......x...','......x.........','..........x.....','x.....x....x....']],
 'Robot disco':[128,10,['x...x...x...x...','....x.......x...','x.xxx.xxx.xxx.xx','............x.x.','x..x..x.........','........x..x....','.x....x....x....','..............x.','x.x...x.x.x...x.']]};
 const $=i=>document.getElementById(i),mk=a=>T.map((_,r)=>[...(a[r]||'').padEnd(16,'.')].map(c=>+(c=='x')));
-let S={bpm:120,sw:0,g:mk(P.House[2])},hist=[],ac,an,on=0,step=0,next=0,timer,q=[];
+let chain=false,S={bpm:120,sw:0,g:mk(P.House[2])},hist=[],ac,an,on=0,step=0,next=0,timer,q=[];
 try{const s=JSON.parse(localStorage.beatbox);if(s.g.length==9)S=s}catch{}
 const save=()=>{try{localStorage.beatbox=JSON.stringify(S)}catch{}};
 $('grid').innerHTML=T.map((t,r)=>`<div class="row ${r==4?'gap':''}" style="--c:${t[1]}"><button class="mu" data-m="${r}" aria-label="Mute ${t[0]}">${t[0]}</button>${Array.from({length:16},(_,c)=>`<button data-r="${r}" data-c="${c}" class="${c<8?'s1':'s2'} ${c%4?'':'q'}" aria-label="${t[0]} step ${c+1}"></button>`).join('')}</div>`).join('');
@@ -82,7 +82,7 @@ else if(r==2){const h=ac.createBiquadFilter(),b=ac.createBiquadFilter(),g=env(t,
 else if(r==3){[0,.009,.019].forEach(d=>noise(t+d,.55*V,.012,'bandpass',1350));noise(t+.028,.62*V,.19,'bandpass',1250);noise(t+.028,.16*V,.3,'highpass',3000)}
 else if(r==8){osc(t,.42*V,.32,'sawtooth',F[r],0,900);osc(t,.5*V,.34,'sine',F[r]);noise(t,.07,.01,'highpass',2000)}
 else{const f=F[r];osc(t,.2*V,.9,'sine',f);osc(t,.13*V,.55,'triangle',f*1.003);osc(t,.07*V,.28,'sine',f*2);osc(t,.045*V,.14,'sine',f*4.02);noise(t,.05,.008,'bandpass',2600)}}}
-function tick(){while(next<ac.currentTime+.12){const d=60/S.bpm/4,t=next+(step%2?d*S.sw/100:0);S.g.forEach((r,i)=>r[step]&&!S.mu?.[i]&&hit(i,t));q.push([t,step]);step=(step+1)%16;next+=d}}
+function tick(){while(next<ac.currentTime+.12){const d=60/S.bpm/4,t=next+(step%2?d*S.sw/100:0);S.g.forEach((r,i)=>r[step]&&!S.mu?.[i]&&hit(i,t));q.push([t,step]);step=(step+1)%16;if(!step&&chain)nextBeat();next+=d}}
 let cur=-1;const X=$('scope').getContext('2d');
 function frame(){if(on)while(q.length&&q[0][0]<=ac.currentTime){const s=q.shift()[1];cells.forEach(b=>b.classList.toggle('now',b.dataset.c==s));cur=s}
 const c=X.canvas,w=c.width=c.clientWidth*2,h=c.height=128;X.lineWidth=5;X.strokeStyle='#5dff9b';X.shadowColor='#2dff7f';X.shadowBlur=14;X.beginPath();const d=new Uint8Array(256).fill(128);if(an)an.getByteTimeDomainData(d);d.forEach((v,i)=>X.lineTo(i/255*w,h/2+(v-128)/128*h*.7));X.stroke();requestAnimationFrame(frame)}
@@ -98,7 +98,7 @@ $('pre').innerHTML=Object.keys(P).map(k=>`<button>${k}</button>`).join('');
 $('pre').onclick=e=>{const p=P[e.target.textContent];if(!p)return;push();S={bpm:p[0],sw:p[1],g:mk(p[2]),k:S.k,ec:S.ec};draw()};
 $('kit').innerHTML=['Classic','8-bit game','Deep and dreamy'].map((n,i)=>`<button data-k="${i}">${n}</button>`).join('');
 $('kit').onclick=e=>{const k=e.target.dataset.k;if(k==null)return;push();S.k=+k;audio();if(!on)[0,1,4].forEach((r,i)=>hit(r,ac.currentTime+i*.18));draw()};
-let SL=[],sm=0;try{SL=JSON.parse(localStorage.beatslots)||[]}catch{}
+let ci=-1;function nextBeat(){const o=[0,1,2,3].filter(i=>SL[i]);if(o.length<2)return;const i=o.find(i=>i>ci)??o[0];ci=i;S=JSON.parse(JSON.stringify(SL[i]));draw();[...$('slots').children].forEach((b,k)=>{b.style.outline=k==i?'4px solid #ff4b33':''})}$('chn').onclick=()=>{const n=SL.filter(Boolean).length;if(!chain&&n<2){$('chn').textContent='Save at least two beats first';setTimeout(()=>$('chn').textContent='Play my saved beats as a song',1800);return}chain=!chain;ci=-1;$('chn').textContent=chain?'Stop the song':'Play my saved beats as a song';$('chn').setAttribute('aria-pressed',chain);if(chain){push();nextBeat();if(!on)$('play').click()}else{[...$('slots').children].forEach(b=>b.style.outline='');if(on)$('play').click()}};let SL=[],sm=0;try{SL=JSON.parse(localStorage.beatslots)||[]}catch{}
 const slots=()=>{$('slots').innerHTML=[0,1,2,3].map(i=>`<button data-i="${i}">${sm?'Put here':SL[i]?'Beat '+(i+1):'Empty'}</button>`).join('');$('svm').textContent=sm?'Pick a spot above, or tap to cancel':'Save this beat'};
 $('svm').onclick=()=>{sm=!sm;slots()};$('slots').onclick=e=>{const i=e.target.dataset.i;if(i==null)return;if(sm){SL[i]=JSON.parse(JSON.stringify(S));sm=0;try{localStorage.beatslots=JSON.stringify(SL)}catch{}}else if(SL[i]){push();S=JSON.parse(JSON.stringify(SL[i]));draw()}slots()};slots();
 draw();frame();

@@ -1,7 +1,7 @@
 // Shared by every site: sound switch, sound clean-up, light taps, and wood and grain textures.
 (()=>{
 const get=k=>{try{return localStorage[k]}catch{}},muted=()=>get('shelfMute')=='1',P=window.AudioContext||window.webkitAudioContext,all=[],keep=/rain|beat|focus|workout/.test(location.pathname);
-if(P){class A extends P{constructor(...a){super(...a);const g=this.createGain(),c=this.createDynamicsCompressor();c.threshold.value=-10;c.ratio.value=5;c.attack.value=.003;g.gain.value=muted()?0:1;g.connect(c);c.connect(super.destination);Object.defineProperty(this,'destination',{value:g});all.push([this,g])}}window.AudioContext=window.webkitAudioContext=A}
+if(P){class A extends P{constructor(...a){super(...a);const g=this.createGain(),c=this.createDynamicsCompressor();c.threshold.value=-10;c.ratio.value=5;c.attack.value=.003;g.gain.value=muted()?0:1;g.connect(c);c.connect(super.destination);if(!/piano|rain|beat|focus/.test(location.pathname)){const v=this.createConvolver(),w=this.createGain(),n=this.sampleRate*.9|0,b=this.createBuffer(2,n,this.sampleRate);for(let k=0;k<2;k++){const d=b.getChannelData(k);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**4}v.buffer=b;w.gain.value=.11;g.connect(v).connect(w).connect(c)}Object.defineProperty(this,'destination',{value:g});all.push([this,g])}}window.AudioContext=window.webkitAudioContext=A}
 if(window.speechSynthesis){const s=speechSynthesis.speak.bind(speechSynthesis);try{speechSynthesis.speak=u=>{if(!muted())s(u)}}catch{}}
 addEventListener('storage',e=>{if(e.key=='shelfMute')all.forEach(([a,g])=>g.gain.setTargetAtTime(muted()?0:1,a.currentTime,.05))});
 document.addEventListener('visibilitychange',()=>{if(!keep)all.forEach(([a])=>document.hidden?a.suspend():a.resume().catch(()=>{}))});
