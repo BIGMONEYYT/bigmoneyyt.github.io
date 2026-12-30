@@ -2,12 +2,13 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mirror draw</title>
 <meta name="claude:search" content="A drawing toy that mirrors every stroke into a snowflake, mandala or kaleidoscope pattern. Choose how many mirrors, brush size, line, dot or ribbon strokes, any color, an eraser and paper color, undo mistakes, let it paint by itself, and save the picture. Black desk with bright paint pots. Similar to spirograph and mandala makers.">
+<script src="kit.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Climate+Crisis&family=Sora:wght@400;600&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box;min-width:0}html,body{height:100%}body{margin:0;color-scheme:light;background:#ff6a3d;color:#260b00;font:600 15px/1.35 Sora,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}body{margin:0;color-scheme:light;background:var(--grain),radial-gradient(circle at 45% 25%,#ff8f66,#ff6a3d 50%,#dc471b);background-color:#ff6a3d;color:#260b00;font:600 15px/1.35 Sora,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
 header{display:flex;align-items:center;gap:6px;padding:10px 12px}h1{flex:1;font-size:20px;line-height:1;margin:0;font-weight:600}
 button{font:inherit;color:#260b00;background:#fff;border:0;border-radius:12px;min-height:44px;padding:0 12px;cursor:pointer;touch-action:manipulation}:focus-visible{outline:3px solid #260b00;outline-offset:2px}
-#w{flex:1;min-height:0;display:grid;place-items:center;padding:0 12px}canvas{border-radius:50%;touch-action:none;cursor:crosshair;box-shadow:0 8px 0 #c43f17}
+#w{flex:1;min-height:0;display:grid;place-items:center;padding:0 12px}canvas{border-radius:50%;touch-action:none;cursor:crosshair;box-shadow:0 0 0 7px #f2dcc6,0 0 0 9px #c9a283,0 20px 28px #5a1500b0,inset 0 0 0 1px #0003}
 footer{padding:16px 12px 14px;max-width:640px;width:100%;margin:auto}#co{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:6px}#co button{padding:0;border-radius:50%;aspect-ratio:1;min-height:0;background:var(--c);border:3px solid #fff}#cu{padding:0;border:3px solid #fff;border-radius:50%;aspect-ratio:1;height:auto;width:100%;overflow:hidden}#co [aria-pressed=true]{box-shadow:0 0 0 4px #260b00}
 .r{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}input{width:100%;height:40px;accent-color:#260b00;display:block}.b{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.b button{padding:0;font-size:14px}[hidden]{display:none!important}#msg{min-height:20px;margin:6px 0 0;text-align:center}
 </style></head><body><header><h1>Mirror draw</h1><button id="un">Undo</button><button id="rd">Redo</button><button id="cl">Clear</button></header><div id="w"><canvas id="c" aria-label="Drawing area"></canvas></div>

@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Beat box</title>
-<meta name="claude:search" content="A drum machine and step sequencer for making beats. Tap pads on a 16-step grid to place drums and notes, mute instruments, add echo, tap in a tempo, change the speed and swing, switch sound kits, save four beats, load ready-made grooves or roll a random one. Looks like a chunky black music machine on a bright yellow table. Also called a beat maker or groovebox.">
+<meta name="claude:search" content="A drum machine and step sequencer for making beats. Tap pads on a 16-step grid to place drums and notes, mute instruments, add echo, tap in a tempo, change the speed and swing, switch sound kits, save four beats, load ready-made grooves or roll a random one. Looks like a real black metal music machine with rubber pads and lights on a yellow table. Also called a beat maker or groovebox.">
+<script src="kit.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Outfit:wght@400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -29,7 +30,11 @@ h1{font:400 clamp(36px,9vw,52px)/1 "Dela Gothic One",Impact,sans-serif;margin:0 
 .row.gap{margin-top:12px}
 @media(max-width:699px){.a .s2,.b .s1{display:none}}
 @media(min-width:700px){.half{display:none}.row{grid-template-columns:64px repeat(16,minmax(0,1fr))}}
-</style>
+.box{background:repeating-linear-gradient(92deg,#ffffff07 0 1px,#0000 1px 3px),linear-gradient(160deg,#4a4951,#25242a 30%,#17161a);border:1px solid #000;box-shadow:0 26px 34px -10px #5c3d00b0,0 9px 0 #0c0b0e,inset 0 1.500px 0 #8f8d9a,inset 0 0 0 5px #0000,inset 0 0 40px #0006;position:relative}.box::before,.box::after{content:"";position:absolute;width:13px;height:13px;border-radius:50%;top:7px;background:linear-gradient(45deg,#0000 44%,#1b1a1f 45% 56%,#0000 57%),radial-gradient(circle at 35% 30%,#fff,#a4a7b0 50%,#50535c)}.box::before{left:8px}.box::after{right:8px}.top{margin-top:10px}
+#scope{background:#061a0e;box-shadow:inset 0 3px 12px #000,0 1px 0 #55535e;border:3px solid #0a0a0c}#play{background:linear-gradient(#ff7a63,#e02f18 60%,#b81f0c);box-shadow:0 5px 0 #7d1507,0 9px 12px #0009,inset 0 2px 0 #ffb9ab}
+#grid .row button:not(.mu){background:linear-gradient(#4b4954,#302e37);box-shadow:0 2.500px 0 #0b0a0d,inset 0 1px 0 #7a7785,inset 0 -6px 8px #0004}#grid .row button.q:not(.mu){background:linear-gradient(#62606d,#403e49)}#grid .row button.on:not(.mu){background:radial-gradient(circle at 50% 35%,#ffffffd9,#0000 55%),var(--c);box-shadow:0 2.500px 0 #0b0a0d,0 0 13px var(--c),inset 0 0 6px #fff9}#grid .row button.now:not(.mu){box-shadow:0 2.500px 0 #0b0a0d,inset 0 0 0 2.500px #fff,0 0 9px #fff8}
+input[type=range]{-webkit-appearance:none;appearance:none;background:linear-gradient(#3a2c00,#6d5400) center/100% 9px no-repeat;border-radius:5px}input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:38px;border-radius:6px;background:linear-gradient(90deg,#0000 45%,#fff 45% 55%,#0000 55%),linear-gradient(#5a5863,#1a191d);box-shadow:0 4px 7px #0007,inset 0 1px 0 #a09dac;border:0}input[type=range]::-moz-range-thumb{width:26px;height:38px;border-radius:6px;background:linear-gradient(90deg,#0000 45%,#fff 45% 55%,#0000 55%),linear-gradient(#5a5863,#1a191d);border:0}
+body{background:var(--grain),radial-gradient(circle at 40% 0,#ffe766,#ffd21f 40%,#eeb300)}</style>
 <h1>Beat box</h1>
 <div class="box">
 <div class="top"><button id="play">Play</button><canvas id="scope" aria-hidden="true"></canvas></div>
@@ -71,11 +76,16 @@ function noise(t,v,l,type,f){const s=ac.createBufferSource(),b=ac.createBiquadFi
 function osc(t,v,l,type,f,f2,cut){const o=ac.createOscillator();o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+.1);let n=o;if(cut){const b=ac.createBiquadFilter();b.frequency.setValueAtTime(cut,t);b.frequency.exponentialRampToValueAtTime(cut/5,t+l);n=o.connect(b)}n.connect(env(t,v,l));o.start(t);o.stop(t+l)}
 function hit(r,t){const K=S.k|0;if(K==1){if(r==0)osc(t,.4,.16,'square',240,50);else if(r==1)noise(t,.4,.12,'bandpass',2500);else if(r==2)osc(t,.1,.03,'square',4200);else if(r==3)noise(t,.4,.08,'bandpass',900);else if(r==8)osc(t,.4,.2,'square',F[r]);else osc(t,.14,.14,'square',F[r]*2)}
 else if(K==2){if(r==0)osc(t,1,1.1,'sine',150,36);else if(r==1){noise(t,.35,.3,'bandpass',1900)}else if(r==2)noise(t,.18,.09,'bandpass',6500);else if(r==3)osc(t,.35,.06,'triangle',1800,900);else if(r==8)osc(t,.7,.6,'sine',F[r]);else{osc(t,.22,.9,'sine',F[r]);osc(t,.06,.5,'sine',F[r]*3)}}
-else if(r==0)osc(t,1,.4,'sine',160,45);else if(r==1){noise(t,.5,.18,'highpass',1200);osc(t,.4,.12,'triangle',220,140)}else if(r==2)noise(t,.25,.05,'highpass',8000);else if(r==3)[0,.012,.026].forEach((d,i)=>noise(t+d,.45,i==2?.16:.02,'bandpass',1500));else if(r==8)osc(t,.55,.28,'sawtooth',F[r],0,700);else osc(t,.16,.35,'square',F[r],0,2600)}
+else{const V=.88+Math.random()*.24;if(r==0){const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(210,t);o.frequency.exponentialRampToValueAtTime(62,t+.055);o.frequency.exponentialRampToValueAtTime(43,t+.34);g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(1.15*V,t+.004);g.gain.setValueAtTime(1.1*V,t+.05);g.gain.exponentialRampToValueAtTime(.001,t+.42);o.connect(g).connect(ac.out);o.start(t);o.stop(t+.44);noise(t,.5*V,.014,'bandpass',3200);noise(t,.22,.03,'lowpass',420)}
+else if(r==1){osc(t,.5*V,.11,'sine',238,178);osc(t,.26*V,.09,'sine',410,330);noise(t,.62*V,.045,'highpass',2600);noise(t+.004,.36*V,.2,'bandpass',4300);noise(t+.006,.2*V,.26,'highpass',6200)}
+else if(r==2){const h=ac.createBiquadFilter(),b=ac.createBiquadFilter(),g=env(t,.17*V,.06);b.type='bandpass';b.frequency.value=10200;b.Q.value=.7;h.type='highpass';h.frequency.value=7200;b.connect(h).connect(g);for(const m of[2,3,4.16,5.43,6.79,8.21]){const o=ac.createOscillator();o.type='square';o.frequency.value=40*m*(1+Math.random()*.004)*4.1;o.connect(b);o.start(t);o.stop(t+.07)}noise(t,.13*V,.045,'highpass',9000)}
+else if(r==3){[0,.009,.019].forEach(d=>noise(t+d,.55*V,.012,'bandpass',1350));noise(t+.028,.62*V,.19,'bandpass',1250);noise(t+.028,.16*V,.3,'highpass',3000)}
+else if(r==8){osc(t,.42*V,.32,'sawtooth',F[r],0,900);osc(t,.5*V,.34,'sine',F[r]);noise(t,.07,.01,'highpass',2000)}
+else{const f=F[r];osc(t,.2*V,.9,'sine',f);osc(t,.13*V,.55,'triangle',f*1.003);osc(t,.07*V,.28,'sine',f*2);osc(t,.045*V,.14,'sine',f*4.02);noise(t,.05,.008,'bandpass',2600)}}}
 function tick(){while(next<ac.currentTime+.12){const d=60/S.bpm/4,t=next+(step%2?d*S.sw/100:0);S.g.forEach((r,i)=>r[step]&&!S.mu?.[i]&&hit(i,t));q.push([t,step]);step=(step+1)%16;next+=d}}
 let cur=-1;const X=$('scope').getContext('2d');
 function frame(){if(on)while(q.length&&q[0][0]<=ac.currentTime){const s=q.shift()[1];cells.forEach(b=>b.classList.toggle('now',b.dataset.c==s));cur=s}
-const c=X.canvas,w=c.width=c.clientWidth*2,h=c.height=128;X.lineWidth=5;X.strokeStyle='#17452a';X.beginPath();const d=new Uint8Array(256).fill(128);if(an)an.getByteTimeDomainData(d);d.forEach((v,i)=>X.lineTo(i/255*w,h/2+(v-128)/128*h*.7));X.stroke();requestAnimationFrame(frame)}
+const c=X.canvas,w=c.width=c.clientWidth*2,h=c.height=128;X.lineWidth=5;X.strokeStyle='#5dff9b';X.shadowColor='#2dff7f';X.shadowBlur=14;X.beginPath();const d=new Uint8Array(256).fill(128);if(an)an.getByteTimeDomainData(d);d.forEach((v,i)=>X.lineTo(i/255*w,h/2+(v-128)/128*h*.7));X.stroke();requestAnimationFrame(frame)}
 $('play').onclick=()=>{audio();on=!on;$('play').textContent=on?'Stop':'Play';clearInterval(timer);if(on){step=0;q=[];next=ac.currentTime+.06;timer=setInterval(tick,25)}else cells.forEach(b=>b.classList.remove('now'))};
 $('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.m){S.mu=S.mu||[];S.mu[b.dataset.m]^=1;return draw()}push();const{r,c}=b.dataset;S.g[r][c]^=1;if(S.g[r][c]&&!on){audio();hit(+r,ac.currentTime)}draw()};
 document.querySelector('.half').onclick=e=>{const h=e.target.dataset.h;if(!h)return;$('grid').className=h;document.querySelectorAll('.half button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.h==h))};
