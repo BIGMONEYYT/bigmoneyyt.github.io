@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket mini golf</title>
+<meta name="claude:search" content="A mini golf game with nine or eighteen holes across a park, an autumn garden, a beach and outer space, for one to four players passing one phone. Drag back and let go to putt around walls, sand traps, ponds and sliding gates, then compare scorecards. Seen from above on bright green felt with wooden edges. Similar to putt-putt and crazy golf games.">
+<link href="https://fonts.googleapis.com/css2?family=Titan+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;color-scheme:light;background:#ff7f50;color:#3a1505;font:700 16px/1.4 Nunito,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1,h2{font:400 34px/1.05 "Titan One",Impact,sans-serif;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;gap:10px}header b{font:400 21px/1.1 "Titan One",Impact,sans-serif;display:block}
+button{font:900 17px Nunito,system-ui,sans-serif;min-height:48px;border:0;border-radius:14px;background:#3a1505;color:#fff;padding:0 16px;cursor:pointer;touch-action:manipulation}:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#w{flex:1;min-height:0;padding:0 12px 14px;display:flex;justify-content:center;align-items:center;touch-action:none}canvas{display:block;touch-action:none;cursor:grab}
+#pop{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:#3a150599;overflow:auto}#pop[hidden]{display:none}
+#pop>div{background:#fff;border-radius:24px;padding:22px;width:min(400px,100%);display:grid;gap:12px}#pop p{margin:0}
+.n{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.n button{background:#ffe0d3;color:#3a1505}.n [aria-pressed=true]{background:#1f9d4d;color:#fff}
+.go{background:#1f9d4d;font-size:20px;min-height:56px}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:center;table-layout:fixed}td,th{padding:5px 0;border-bottom:2px solid #ffe0d3}
+</style></head><body>
+<header><div><b id="hn"></b><span id="inf" role="status"></span></div><button id="menu">Menu</button></header>
+<div id="w"><canvas id="c" aria-label="Golf hole. Drag back and release to putt."></canvas></div>
+<div id="pop"><div id="box"></div></div>
+<script>{
+const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d'),W=300,H=440,R=7;
+const L=[{n:'Warm up',p:2,t:[150,385],k:[150,70]},
+{n:'The bumper',p:2,t:[150,385],k:[150,70],w:[[85,205,130,22]]},
+{n:'Zigzag',p:4,t:[60,390],k:[240,60],w:[[0,285,205,20],[95,150,205,20]]},
+{n:'Duck pond',p:3,t:[150,390],k:[150,60],a:[[85,165,130,110]],s:[[14,180,60,80]]},
+{n:'Sliding gate',p:3,t:[150,390],k:[150,60],w:[[0,215,105,22],[195,215,105,22]],m:[[128,215,44,22,42,1.5]]},
+{n:'Pinball',p:3,t:[150,395],k:[150,50],w:[[60,290,36,36],[204,290,36,36],[132,215,36,36],[60,140,36,36],[204,140,36,36]]},
+{n:'The bridge',p:3,t:[60,390],k:[230,60],a:[[12,180,108,70],[180,180,108,70]],s:[[185,95,100,45]]},
+{n:'Snail shell',p:4,t:[35,60],k:[150,170],w:[[60,95,180,16],[60,95,16,205],[224,95,16,250]]},
+{n:'Grand finale',p:4,t:[150,400],k:[150,45],w:[[0,300,90,18],[210,300,90,18]],m:[[125,300,50,18,38,1.8],[120,110,60,18,75,1.3]],a:[[12,180,85,60],[203,180,85,60]],s:[[110,190,80,40]]},
+{n:'Low tide',p:2,t:[150,385],k:[150,70],s:[[40,180,220,60]]},{n:'Dog leg',p:3,t:[60,390],k:[240,390],w:[[140,120,20,320]]},{n:'Palm row',p:3,t:[150,395],k:[150,55],w:[[40,250,26,26],[137,250,26,26],[234,250,26,26],[88,160,26,26],[186,160,26,26]]},{n:'Lagoon',p:3,t:[150,395],k:[150,90],a:[[12,180,100,90],[188,180,100,90]],m:[[130,225,40,18,30,1.6]]},{n:'Ping pong',p:5,t:[50,400],k:[250,50],w:[[0,330,215,16],[85,235,215,16],[0,140,215,16]]},
+{n:'Moon crater',p:4,t:[150,400],k:[150,235],w:[[90,155,16,130],[194,155,16,130],[90,285,120,16]]},{n:'Airlock',p:3,t:[150,395],k:[150,60],w:[[0,290,110,16],[190,290,110,16],[0,160,110,16],[190,160,110,16]],m:[[130,290,40,16,32,1.7],[130,160,40,16,32,2.3]]},{n:'Asteroids',p:3,t:[150,400],k:[150,50],m:[[60,300,36,36,30,1.2],[200,240,36,36,40,1.6],[80,170,36,36,45,1.4],[190,110,36,36,40,1.9]]},{n:'Black hole',p:5,t:[36,400],k:[150,240],w:[[60,60,16,320],[224,60,16,320],[76,60,48,16],[176,60,48,16],[60,364,180,16]],a:[[100,290,100,50]]}];
+const TH=[{b:'#ff7f50',e:'#8a4a22',g:'#2fb45a',w:['#8a4a22','#c27a3f'],a:['#1c6fb0','#45b4ee']},{b:'#8c2f39',e:'#5b2b1a',g:'#c98a2b',w:['#5b2b1a','#a5562e'],a:['#1f6b78','#4fb7c4']},{b:'#19b5c9',e:'#a8793f',g:'#7ecf8d',w:['#8f6a3a','#e8c88b'],a:['#0b7fa8','#36c8ea']},{b:'#1a1446',e:'#5a5f86',g:'#37306f',w:['#4b5078','#a9b0d6'],a:['#2b0a4a','#a93bff']}],th=()=>TH[h<5?0:h<9?1:h<14?2:3];let LEN=9,trail=[],cf=[],best18=null;
+let h=0,pl=1,who=0,sc=[[]],b,drag=null,tm=0,last=0,state='menu',safe,ac,best=null,s=1,sunk=0;try{best=+localStorage.golfBest||null;best18=+localStorage.golfBest18||null}catch{}
+const COL=['#fff','#ffd91a','#ff8fd0','#6fd6ff'];
+function snd(f,l=.08,t='sine',v=.2){try{ac=ac||new(window.AudioContext||webkitAudioContext)();ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type=t;o.frequency.value=f;g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+l);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+l)}catch{}}
+const size=()=>{const r=$('w').getBoundingClientRect();s=Math.min((r.width-24)/W,(r.height-14)/H);const d=Math.min(devicePixelRatio||1,3);c.style.width=W*s+'px';c.style.height=H*s+'px';c.width=W*s*d;c.height=H*s*d;x.setTransform(s*d,0,0,s*d,0,0)};
+const walls=()=>{const l=L[h];return[[0,0,W,12],[0,H-12,W,12],[0,0,12,H],[W-12,0,12,H],...(l.w||[]),...(l.m||[]).map(m=>[m[0]+Math.sin(tm*m[5])*m[4],m[1],m[2],m[3]])]};
+const inr=(a,r)=>r&&r.some(q=>a.x>q[0]&&a.x<q[0]+q[2]&&a.y>q[1]&&a.y<q[1]+q[3]);
+function tee(){const l=L[h];b={x:l.t[0],y:l.t[1],vx:0,vy:0,n:0,r:R};safe=[b.x,b.y];sunk=0;state='aim';ui()}
+function ui(){const l=L[h];document.body.style.background=th().b;document.querySelector('header').style.color=h>13||h>4&&h<9?'#fff':'';$('hn').textContent=`${h+1}. ${l.n}`;$('inf').textContent=(pl>1?`Player ${who+1}, `:'')+`par ${l.p}, ${b?b.n:0} stroke${b&&b.n==1?'':'s'}`}
+const tot=i=>sc[i].reduce((a,v)=>a+v,0);
+function show(html){$('box').innerHTML=html;$('pop').hidden=false}
+function half(A){const o=A[0];return`<table><tr><th>Hole</th>${A.map(i=>`<th>${i+1}</th>`).join('')}<th>Sum</th></tr><tr><td>Par</td>${A.map(i=>`<td>${L[i].p}</td>`).join('')}<td>${A.reduce((a,i)=>a+L[i].p,0)}</td></tr>${sc.map((r,i)=>`<tr><td>${pl>1?'P'+(i+1):'You'}</td>${A.map(j=>`<td>${r[j]??''}</td>`).join('')}<td><b>${A.reduce((a,j)=>a+(r[j]||0),0)}</b></td></tr>`).join('')}</table>`}
+const card=()=>{const a=[0,1,2,3,4,5,6,7,8];return LEN==9?half(a):h<8||h==8&&state!='end'?half(a):half(a)+half(a.map(i=>i+9))};
+function menu(){const ps=state;show(`<h1>Pocket mini golf</h1><p>Drag back anywhere, then let go to putt. Fewest strokes wins.</p>${best||best18?`<p>Best solo rounds: ${[best&&best+' over 9',best18&&best18+' over 18'].filter(Boolean).join(', ')}</p>`:''}<p>How many players?</p><div class="n">${[1,2,3,4].map(i=>`<button data-n="${i}" aria-pressed="${i==pl}">${i}</button>`).join('')}</div><div class="n" id="ln" style="grid-template-columns:1fr 1fr"><button data-l="9" aria-pressed="${LEN==9}">9 holes</button><button data-l="18" aria-pressed="${LEN==18}">18 holes</button></div><button class="go" id="st">New round</button>${ps!='menu'&&ps!='end'?'<button id="cl">Keep playing</button>':''}`);
+let n=pl;$('box').querySelector('.n').onclick=e=>{if(!e.target.dataset.n)return;n=+e.target.dataset.n;for(const q of e.currentTarget.children)q.setAttribute('aria-pressed',q==e.target)};
+let ln=LEN;$('ln').onclick=e=>{if(!e.target.dataset.l)return;ln=+e.target.dataset.l;for(const q of $('ln').children)q.setAttribute('aria-pressed',q==e.target)};$('st').onclick=()=>{LEN=ln;pl=n;sc=Array.from({length:pl},()=>[]);h=who=0;$('pop').hidden=true;tee()};if($('cl'))$('cl').onclick=()=>$('pop').hidden=true}
+function holed(){const n=b.n,d=n-L[h].p;sc[who][h]=n;const w=n==1?'Hole in one!':d<=-2?'Eagle!':d==-1?'Birdie!':d==0?'Par!':d==1?'Bogey':n>=10?'10 stroke limit':'In the cup';[523,659,784].forEach((f,i)=>setTimeout(()=>snd(f,.3),i*110));
+const lastP=who==pl-1,end=lastP&&h==LEN-1;state=end?'end':'pause';let ex='';if(end){if(pl==1){const o=LEN==9?best:best18,T=tot(0);if(!o||T<o){if(LEN==9)best=T;else best18=T;ex='A new best round!';try{localStorage[LEN==9?'golfBest':'golfBest18']=T}catch{}}else ex=`Your best is ${o}.`}else{const m=Math.min(...sc.map((_,i)=>tot(i))),wn=sc.map((_,i)=>i+1).filter(i=>tot(i-1)==m);ex=wn.length>1?`Players ${wn.join(' and ')} tie!`:`Player ${wn[0]} wins!`}}
+show(`<h2>${w}</h2><p>${end?ex:`${n} stroke${n==1?'':'s'} on par ${L[h].p}.`}</p>${card()}<button class="go" id="nx">${end?'Play again':lastP?'Next hole':`Pass to player ${who+2}`}</button>`);
+$('nx').onclick=()=>{if(end)return menu();if(lastP){h++;who=0}else who++;$('pop').hidden=true;tee()}}
+function phys(dt){const l=L[h];for(const w of walls()){const px=Math.max(w[0],Math.min(b.x,w[0]+w[2])),py=Math.max(w[1],Math.min(b.y,w[1]+w[3]));let dx=b.x-px,dy=b.y-py,d=Math.hypot(dx,dy);if(d>=R)continue;if(!d){const e=[b.x-w[0],w[0]+w[2]-b.x,b.y-w[1],w[1]+w[3]-b.y],k=e.indexOf(Math.min(...e));dx=[-1,1,0,0][k];dy=[0,0,-1,1][k];d=-e[k]}else{dx/=d;dy/=d}b.x+=dx*(R-d);b.y+=dy*(R-d);const v=b.vx*dx+b.vy*dy;if(v<0){b.vx-=1.75*v*dx;b.vy-=1.75*v*dy;if(v<-30)snd(190,.05,'triangle')}}
+b.x=Math.max(12+R,Math.min(W-12-R,b.x));b.y=Math.max(12+R,Math.min(H-12-R,b.y));
+b.x+=b.vx*dt;b.y+=b.vy*dt;const v=Math.hypot(b.vx,b.vy),f=inr(b,l.s)?620:115+v*.35,nv=Math.max(0,v-f*dt);if(v){b.vx*=nv/v;b.vy*=nv/v}
+const kx=l.k[0]-b.x,ky=l.k[1]-b.y,kd=Math.hypot(kx,ky);if(kd<11&&v<330){sunk=1;state='sink';for(let i=0;i<46;i++)cf.push({x:l.k[0],y:l.k[1],vx:(Math.random()-.5)*260,vy:-Math.random()*300,l:1.3,c:['#ffd91a','#ff5d78','#6fd6ff','#fff','#b8f35a'][i%5]});snd(330,.15);return}if(kd<18&&v<200){b.vx+=kx*9*dt*5;b.vy+=ky*9*dt*5}
+if(inr(b,l.a)){snd(120,.4,'sine',.3);b.n++;b.x=safe[0];b.y=safe[1];b.vx=b.vy=0;state='aim';ui();$('inf').textContent+='. Splash! One extra stroke';if(b.n>=10)holed();return}
+if(nv<3&&state=='roll'){b.vx=b.vy=0;state='aim';if(b.n>=10)holed()}}
+function draw(){const l=L[h];const rr=(a,b,w,q,r,f)=>{x.fillStyle=f;x.beginPath();x.roundRect(a,b,w,q,r);x.fill()};
+const q=th();rr(0,0,W,H,16,q.e);rr(12,12,W-24,H-24,8,q.g);for(let i=0;i<7;i+=2){x.fillStyle='#ffffff14';x.fillRect(12,12+i*59.4,W-24,59.4)}for(let i=0;i<46;i++){const X=20+(i*i*37+i*61)%258,Y=20+(i*i*53+i*29)%398;if(h>13){x.fillStyle=i%5?'#ffffff90':'#ffe28a';x.fillRect(X,Y,2,2)}else if(h>8){x.fillStyle='#ffffff30';x.fillRect(X,Y,4,2)}else if(h>4){x.fillStyle=['#e8502e90','#f0b43090','#8c2f3990'][i%3];x.beginPath();x.ellipse(X,Y,4,2.2,i,0,7);x.fill()}else{x.strokeStyle='#1b8a4060';x.lineWidth=1.3;x.beginPath();x.moveTo(X-2,Y-4);x.lineTo(X,Y);x.lineTo(X+2,Y-4);x.stroke()}}x.fillStyle='#00000022';x.fillRect(12,12,W-24,5);x.fillRect(12,12,4,H-24);
+(l.s||[]).forEach(r=>{rr(...r,20,'#d9b56a');rr(r[0]+3,r[1]+4,r[2]-6,r[3]-7,18,'#f5da95')});
+(l.a||[]).forEach(r=>{rr(...r,20,q.a[0]);rr(r[0]+3,r[1]+6,r[2]-6,r[3]-9,18,q.a[1]);x.strokeStyle='#c9efff';x.lineWidth=2.5;x.lineCap='round';for(let i=0;i<3;i++){const X=r[0]+20+(i*37)%(r[2]-46),Y=r[1]+20+i*(r[3]-36)/3+Math.sin(tm*2+i)*2;x.beginPath();x.moveTo(X,Y);x.quadraticCurveTo(X+7,Y-5,X+14,Y);x.stroke()}});
+x.fillStyle='#ffffff30';x.beginPath();x.arc(l.t[0],l.t[1],13,0,7);x.fill();
+x.fillStyle='#123d20';x.beginPath();x.arc(...l.k,11,0,7);x.fill();
+walls().slice(4).forEach((r,i)=>{const mv=i>=(l.w||[]).length;x.fillStyle='#0b4a2044';x.beginPath();x.roundRect(r[0]+4,r[1]+6,r[2],r[3],5);x.fill();rr(...r,5,mv?'#c22f4a':q.w[0]);rr(r[0],r[1],r[2],r[3]-6,5,mv?'#ff5d78':q.w[1]);if(!mv){x.strokeStyle='#00000022';x.lineWidth=1;for(let k=r[0]+16;k<r[0]+r[2]-4;k+=26){x.beginPath();x.moveTo(k,r[1]+3);x.lineTo(k+9,r[1]+3);x.moveTo(k+6,r[1]+9);x.lineTo(k+13,r[1]+9);x.stroke()}}else{x.fillStyle='#ffffff70';for(let k=0;k<2;k++)x.fillRect(r[0]+5+k*(r[2]-14),r[1]+4,4,4)}});
+if(state=='roll'){trail.push([b.x,b.y]);if(trail.length>16)trail.shift()}else trail.shift();trail.forEach((p,i)=>{x.fillStyle=`rgba(255,255,255,${i/60})`;x.beginPath();x.arc(p[0],p[1],R*i/16,0,7);x.fill()});if(!(sunk&&b.r<1)&&b){x.fillStyle='#0b4a2055';x.beginPath();x.arc(b.x+2,b.y+4,b.r,0,7);x.fill();x.fillStyle=COL[who];x.beginPath();x.arc(b.x,b.y,b.r,0,7);x.fill();x.fillStyle='#ffffffb0';x.beginPath();x.arc(b.x-2,b.y-2.5,b.r*.3,0,7);x.fill()}
+const[X,Y]=l.k;x.strokeStyle='#fff';x.lineWidth=3;x.beginPath();x.moveTo(X,Y);x.lineTo(X,Y-46);x.stroke();x.fillStyle='#ffd91a';x.beginPath();x.moveTo(X,Y-47);x.quadraticCurveTo(X+16,Y-46+Math.sin(tm*3)*3,X+28,Y-37);x.lineTo(X,Y-27);x.fill();
+cf=cf.filter(f=>{f.vy+=9;f.x+=f.vx/60;f.y+=f.vy/60;x.save();x.globalAlpha=Math.min(1,f.l*2);x.translate(f.x,f.y);x.rotate(f.l*9);x.fillStyle=f.c;x.fillRect(-3,-2,6,4);x.restore();return(f.l-=1/60)>0});if(drag&&state=='aim'){const p=power();if(p.v>8){const a=Math.atan2(p.y,p.x),n=p.v/600;x.fillStyle=`hsl(${55-n*55} 100% 55%)`;for(let i=1;i<9;i++){x.beginPath();x.arc(b.x+Math.cos(a)*i*(5+n*12),b.y+Math.sin(a)*i*(5+n*12),4.2-i*.3,0,7);x.fill()}}}}
+const power=()=>{const dx=(drag.x0-drag.x)/s,dy=(drag.y0-drag.y)/s,d=Math.hypot(dx,dy)||1,v=Math.min(600,d*5);return{x:dx/d,y:dy/d,v}};
+$('w').onpointerdown=e=>{if(state!='aim')return;try{$('w').setPointerCapture(e.pointerId)}catch{}drag={x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY}};
+$('w').onpointermove=e=>{if(drag){drag.x=e.clientX;drag.y=e.clientY}};
+$('w').onpointerup=()=>{if(!drag)return;const p=power();drag=null;if(state!='aim'||p.v<18)return;safe=[b.x,b.y];b.vx=p.x*p.v;b.vy=p.y*p.v;b.n++;state='roll';snd(420,.07,'square',.12);ui()};$('w').onpointercancel=()=>drag=null;
+$('menu').onclick=menu;addEventListener('resize',size);
+function loop(t){const dt=Math.min(.033,(t-last)/1000);last=t;const go=$('pop').hidden;if(go||state=='menu')tm+=dt;if(go&&(state=='roll'||state=='aim'))for(let i=0;i<8;i++)if(state=='roll'||state=='aim')phys(dt/8);if(state=='sink'){b.x+=(L[h].k[0]-b.x)*.3;b.y+=(L[h].k[1]-b.y)*.3;b.r-=dt*16;if(b.r<1){b.r=0;state='done';setTimeout(holed,650)}}draw();requestAnimationFrame(loop)}
+b={x:150,y:385,n:0,r:R,vx:0,vy:0};ui();size();new ResizeObserver(size).observe($('w'));menu();requestAnimationFrame(loop);
+}</script></body></html>

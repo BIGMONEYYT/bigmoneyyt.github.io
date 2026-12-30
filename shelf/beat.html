@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beat box</title>
+<meta name="claude:search" content="A drum machine and step sequencer for making beats. Tap pads on a 16-step grid to place drums and notes, mute instruments, add echo, tap in a tempo, change the speed and swing, switch sound kits, save four beats, load ready-made grooves or roll a random one. Looks like a chunky black music machine on a bright yellow table. Also called a beat maker or groovebox.">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Outfit:wght@400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:light;background:#ffd21f;color:#17130a;font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+main{max-width:980px;margin:auto;padding:20px 16px 40px}
+button,select{font:600 16px Outfit,system-ui,sans-serif;min-height:44px;border:0;border-radius:10px;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #1f6bff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<style>
+h1{font:400 clamp(36px,9vw,52px)/1 "Dela Gothic One",Impact,sans-serif;margin:0 0 16px}
+.box{background:#1b1a1f;color:#fff;border-radius:24px;padding:16px;box-shadow:0 10px 0 #c79a00,inset 0 2px 0 #45434d}
+.top{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+#play{width:104px;height:64px;background:#ff4b33;color:#1b0500;font-size:20px;box-shadow:0 5px 0 #a81f0d}
+#play:active{transform:translateY(4px);box-shadow:0 1px 0 #a81f0d}
+#scope{flex:1;height:64px;background:#c8f0d4;border-radius:10px;width:100%}
+.half{display:flex;gap:8px;margin-bottom:10px}.half button{flex:1;background:#34323b;color:#fff}.half [aria-pressed=true]{background:#fff;color:#17130a}
+.row{display:grid;grid-template-columns:58px repeat(8,minmax(0,1fr));gap:4px;margin-bottom:4px}
+.row>b{font-weight:600;font-size:14px;align-self:center}
+.row button{min-height:40px;border-radius:7px;background:#34323b;padding:0}
+.row button.q{background:#45434e}
+.row button.on{background:var(--c)}
+.row button.now{box-shadow:inset 0 0 0 3px #fff}
+.row .mu{background:none;color:#fff;font-size:14px;text-align:left}.row .mu[aria-pressed=true]{color:#8d8a98;text-decoration:line-through}.row .mu::before{content:'';display:block;width:22px;height:5px;border-radius:3px;background:var(--c);margin-bottom:3px}.row .mu[aria-pressed=true]::before{background:#55525f}
+.row.gap{margin-top:12px}
+@media(max-width:699px){.a .s2,.b .s1{display:none}}
+@media(min-width:700px){.half{display:none}.row{grid-template-columns:64px repeat(16,minmax(0,1fr))}}
+</style>
+<h1>Beat box</h1>
+<div class="box">
+<div class="top"><button id="play">Play</button><canvas id="scope" aria-hidden="true"></canvas></div>
+<div class="half"><button data-h="a" aria-pressed="true">Steps 1–8</button><button data-h="b" aria-pressed="false">Steps 9–16</button></div>
+<div id="grid" class="a"></div>
+</div>
+<style>
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin-top:30px}
+label{display:block;font-weight:600}input[type=range]{width:100%;height:44px;accent-color:#17130a;display:block}
+.ctl button,.pre button{background:#17130a;color:#fff;width:100%}.pre{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.pre button{background:#fff;color:#17130a}h2{font:400 22px "Dela Gothic One",Impact,sans-serif;margin:28px 0 10px}
+.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.acts button{background:#17130a;color:#fff}
+</style>
+<div class="ctl"><label for="bpm">Speed <span id="bv"></span><input id="bpm" type="range" min="60" max="180"></label>
+<label for="sw">Swing <span id="sv"></span><input id="sw" type="range" min="0" max="60"></label><label for="ec">Echo <span id="ev"></span><input id="ec" type="range" min="0" max="70"></label></div><button id="tap" style="background:#17130a;color:#fff;width:100%;margin-bottom:8px">Tap here to the beat to set the speed</button>
+<div class="acts"><button id="rnd">Random</button><button id="undo">Undo</button><button id="clr">Clear</button></div>
+<h2>Sound kit</h2><div class="pre" id="kit"></div><h2>My saved beats</h2><div class="acts" id="slots" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><button id="svm" style="background:#fff;color:#17130a;width:100%;margin-top:8px" aria-pressed="false">Save this beat</button>
+<h2>Start from a groove</h2><div class="pre" id="pre"></div>
+<p>No sound on an iPhone? Flip the silent switch off and turn the volume up. Your last beat is remembered on this device.</p>
+</main>
+<script>{
+const T=[['Kick','#ff4b33'],['Snare','#ffd21f'],['Hat','#5ad1ff'],['Clap','#ff8ad0'],['High','#b8f35a'],['Lead','#8fe86b'],['Mid','#5fd98a'],['Low','#3ec9a4'],['Bass','#ff9a3c']],F=[0,0,0,0,523.25,392,311.13,261.63,65.41];
+const P={'House':[120,0,['x...x...x...x...','....x.......x...','..x...x...x...x.','....x.......x...','..x.......x.....','......x.......x.','x.......x.......','','..x...x...x..x..']],
+'Boom bap':[88,35,['x.....x.x.......','....x.......x...','x.x.x.x.x.x.x.x.','','','x.......x.......','...x.......x....','......x.........','x.....x...x.....']],
+'Trap':[142,0,['x.....x....x....','........x.......','x.x.xxx.x.x.xxxx','........x.......','x...............','....x.......x...','......x.........','..........x.....','x.....x....x....']],
+'Robot disco':[128,10,['x...x...x...x...','....x.......x...','x.xxx.xxx.xxx.xx','............x.x.','x..x..x.........','........x..x....','.x....x....x....','..............x.','x.x...x.x.x...x.']]};
+const $=i=>document.getElementById(i),mk=a=>T.map((_,r)=>[...(a[r]||'').padEnd(16,'.')].map(c=>+(c=='x')));
+let S={bpm:120,sw:0,g:mk(P.House[2])},hist=[],ac,an,on=0,step=0,next=0,timer,q=[];
+try{const s=JSON.parse(localStorage.beatbox);if(s.g.length==9)S=s}catch{}
+const save=()=>{try{localStorage.beatbox=JSON.stringify(S)}catch{}};
+$('grid').innerHTML=T.map((t,r)=>`<div class="row ${r==4?'gap':''}" style="--c:${t[1]}"><button class="mu" data-m="${r}" aria-label="Mute ${t[0]}">${t[0]}</button>${Array.from({length:16},(_,c)=>`<button data-r="${r}" data-c="${c}" class="${c<8?'s1':'s2'} ${c%4?'':'q'}" aria-label="${t[0]} step ${c+1}"></button>`).join('')}</div>`).join('');
+const cells=[...document.querySelectorAll('#grid button:not(.mu)')];
+function draw(){cells.forEach(b=>{const v=S.g[b.dataset.r][b.dataset.c];b.classList.toggle('on',!!v);b.setAttribute('aria-pressed',!!v)});[...$('kit').children].forEach((b,i)=>{b.setAttribute('aria-pressed',i==(S.k|0));b.style.background=i==(S.k|0)?'#17130a':'';b.style.color=i==(S.k|0)?'#fff':''});$('bpm').value=S.bpm;$('sw').value=S.sw;$('ec').value=S.ec|0;$('ev').textContent=(S.ec|0)+'%';document.querySelectorAll('.mu').forEach((b,i)=>b.setAttribute('aria-pressed',!!S.mu?.[i]));if(ac)eco();$('bv').textContent=S.bpm+' bpm';$('sv').textContent=S.sw+'%';save()}
+const push=()=>{hist.push(JSON.stringify(S));if(hist.length>60)hist.shift()};
+function audio(){if(!ac){ac=new(window.AudioContext||webkitAudioContext)();an=ac.createAnalyser();const c=ac.createDynamicsCompressor(),g=ac.createGain();g.gain.value=.8;g.connect(c);c.connect(an);an.connect(ac.destination);ac.out=g;ac.dl=ac.createDelay(2);ac.fb=ac.createGain();g.connect(ac.dl);ac.dl.connect(ac.fb);ac.fb.connect(ac.dl);ac.fb.connect(c);eco();ac.nz=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=ac.nz.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}ac.resume()}
+const eco=()=>{ac.fb.gain.value=(S.ec|0)/115;ac.dl.delayTime.value=45/S.bpm};
+const env=(t,v,l)=>{const g=ac.createGain();g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+l);g.connect(ac.out);return g};
+function noise(t,v,l,type,f){const s=ac.createBufferSource(),b=ac.createBiquadFilter();s.buffer=ac.nz;b.type=type;b.frequency.value=f;s.connect(b).connect(env(t,v,l));s.start(t,Math.random()*.5,l)}
+function osc(t,v,l,type,f,f2,cut){const o=ac.createOscillator();o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+.1);let n=o;if(cut){const b=ac.createBiquadFilter();b.frequency.setValueAtTime(cut,t);b.frequency.exponentialRampToValueAtTime(cut/5,t+l);n=o.connect(b)}n.connect(env(t,v,l));o.start(t);o.stop(t+l)}
+function hit(r,t){const K=S.k|0;if(K==1){if(r==0)osc(t,.4,.16,'square',240,50);else if(r==1)noise(t,.4,.12,'bandpass',2500);else if(r==2)osc(t,.1,.03,'square',4200);else if(r==3)noise(t,.4,.08,'bandpass',900);else if(r==8)osc(t,.4,.2,'square',F[r]);else osc(t,.14,.14,'square',F[r]*2)}
+else if(K==2){if(r==0)osc(t,1,1.1,'sine',150,36);else if(r==1){noise(t,.35,.3,'bandpass',1900)}else if(r==2)noise(t,.18,.09,'bandpass',6500);else if(r==3)osc(t,.35,.06,'triangle',1800,900);else if(r==8)osc(t,.7,.6,'sine',F[r]);else{osc(t,.22,.9,'sine',F[r]);osc(t,.06,.5,'sine',F[r]*3)}}
+else if(r==0)osc(t,1,.4,'sine',160,45);else if(r==1){noise(t,.5,.18,'highpass',1200);osc(t,.4,.12,'triangle',220,140)}else if(r==2)noise(t,.25,.05,'highpass',8000);else if(r==3)[0,.012,.026].forEach((d,i)=>noise(t+d,.45,i==2?.16:.02,'bandpass',1500));else if(r==8)osc(t,.55,.28,'sawtooth',F[r],0,700);else osc(t,.16,.35,'square',F[r],0,2600)}
+function tick(){while(next<ac.currentTime+.12){const d=60/S.bpm/4,t=next+(step%2?d*S.sw/100:0);S.g.forEach((r,i)=>r[step]&&!S.mu?.[i]&&hit(i,t));q.push([t,step]);step=(step+1)%16;next+=d}}
+let cur=-1;const X=$('scope').getContext('2d');
+function frame(){if(on)while(q.length&&q[0][0]<=ac.currentTime){const s=q.shift()[1];cells.forEach(b=>b.classList.toggle('now',b.dataset.c==s));cur=s}
+const c=X.canvas,w=c.width=c.clientWidth*2,h=c.height=128;X.lineWidth=5;X.strokeStyle='#17452a';X.beginPath();const d=new Uint8Array(256).fill(128);if(an)an.getByteTimeDomainData(d);d.forEach((v,i)=>X.lineTo(i/255*w,h/2+(v-128)/128*h*.7));X.stroke();requestAnimationFrame(frame)}
+$('play').onclick=()=>{audio();on=!on;$('play').textContent=on?'Stop':'Play';clearInterval(timer);if(on){step=0;q=[];next=ac.currentTime+.06;timer=setInterval(tick,25)}else cells.forEach(b=>b.classList.remove('now'))};
+$('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.m){S.mu=S.mu||[];S.mu[b.dataset.m]^=1;return draw()}push();const{r,c}=b.dataset;S.g[r][c]^=1;if(S.g[r][c]&&!on){audio();hit(+r,ac.currentTime)}draw()};
+document.querySelector('.half').onclick=e=>{const h=e.target.dataset.h;if(!h)return;$('grid').className=h;document.querySelectorAll('.half button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.h==h))};
+$('bpm').oninput=e=>{S.bpm=+e.target.value;draw()};$('sw').oninput=e=>{S.sw=+e.target.value;draw()};
+$('ec').oninput=e=>{S.ec=+e.target.value;draw()};let tp=[];$('tap').onclick=()=>{const n=performance.now();if(tp.length&&n-tp[tp.length-1]>2000)tp=[];tp.push(n);tp=tp.slice(-6);if(tp.length>2){S.bpm=Math.max(60,Math.min(180,Math.round(6e4*(tp.length-1)/(n-tp[0]))));draw()}};
+$('undo').onclick=()=>{if(hist.length){S=JSON.parse(hist.pop());draw()}};
+$('clr').onclick=()=>{push();S.g=mk([]);draw()};
+$('rnd').onclick=()=>{push();const R=p=>+(Math.random()<p);S.g=T.map((_,r)=>Array.from({length:16},(_,c)=>r==0?(c%4==0?R(.8):R(.14)):r==1?(c%8==4?1:R(.05)):r==2?(c%2?R(.3):R(.85)):r==3?(c%8==4?R(.5):R(.04)):r==8?(c%4==0?R(.6):R(.22)):0));for(let c=0;c<16;c++)if(R(.42))S.g[4+(Math.random()*4|0)][c]=1;draw()};
+$('pre').innerHTML=Object.keys(P).map(k=>`<button>${k}</button>`).join('');
+$('pre').onclick=e=>{const p=P[e.target.textContent];if(!p)return;push();S={bpm:p[0],sw:p[1],g:mk(p[2]),k:S.k,ec:S.ec};draw()};
+$('kit').innerHTML=['Classic','8-bit game','Deep and dreamy'].map((n,i)=>`<button data-k="${i}">${n}</button>`).join('');
+$('kit').onclick=e=>{const k=e.target.dataset.k;if(k==null)return;push();S.k=+k;audio();if(!on)[0,1,4].forEach((r,i)=>hit(r,ac.currentTime+i*.18));draw()};
+let SL=[],sm=0;try{SL=JSON.parse(localStorage.beatslots)||[]}catch{}
+const slots=()=>{$('slots').innerHTML=[0,1,2,3].map(i=>`<button data-i="${i}">${sm?'Put here':SL[i]?'Beat '+(i+1):'Empty'}</button>`).join('');$('svm').textContent=sm?'Pick a spot above, or tap to cancel':'Save this beat'};
+$('svm').onclick=()=>{sm=!sm;slots()};$('slots').onclick=e=>{const i=e.target.dataset.i;if(i==null)return;if(sm){SL[i]=JSON.parse(JSON.stringify(S));sm=0;try{localStorage.beatslots=JSON.stringify(SL)}catch{}}else if(SL[i]){push();S=JSON.parse(JSON.stringify(SL[i]));draw()}slots()};slots();
+draw();frame();
+}</script></body></html>

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Powder playground</title>
+<meta name="claude:search" content="A falling-sand toy where you draw with sand, water, lava, fire, oil, plants, ice, snow, wood, stone, gunpowder, fireworks and plant-eating bugs and watch them react. Lava melts ice and turns to stone in water, plants drink water and grow, and gunpowder explodes. Dark pixel canvas with a tray of bright materials. Similar to powder game and falling sand simulators.">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;color-scheme:dark;background:#2b1720;color:#fff3e6;font:500 17px/1.3 "Pixelify Sans",ui-monospace,monospace;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:6px;padding:10px 12px}h1{font-size:18px;margin:0;flex:1;line-height:1.05}
+button{font:inherit;color:inherit;background:#4a2a37;border:0;border-radius:8px;min-height:44px;padding:0 12px;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #fff;outline-offset:1px}
+#w{flex:1;min-height:0;background:#120a10}canvas{width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none;cursor:crosshair}
+footer{padding:10px 12px 14px}
+#m{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+#m button{padding:5px 0;font-size:14px;display:grid;justify-items:center;gap:3px;min-height:46px}#m i{width:26px;height:15px;border-radius:4px;background:var(--c);box-shadow:inset 0 -5px 0 #0003}
+#m [aria-pressed=true]{background:#fff3e6;color:#2b1720}
+.r{display:flex;gap:10px;align-items:center;margin-top:8px}.r input{flex:1;height:44px;accent-color:#ff9d3c}
+@media(min-width:700px){#m{grid-template-columns:repeat(9,minmax(0,1fr))}}
+</style></head><body>
+<header><h1>Powder playground</h1><button id="scene">Scene</button><button id="pause">Pause</button><button id="clear">Clear</button></header>
+<div id="w"><canvas id="c" aria-label="Drawing area"></canvas></div>
+<footer><div id="m"></div><div class="r"><label for="b">Brush</label><input id="b" type="range" min="1" max="9" value="3"><button id="ud">Undo</button><button id="kp">Keep</button><button id="op">Open</button></div></footer>
+<script>{
+const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d');
+const E=0,SAND=1,WATER=2,STONE=3,WOOD=4,FIRE=5,LAVA=6,PLANT=7,ICE=8,OIL=9,GUN=10,STEAM=11,ACID=12,SNOW=13,FW=14,CLONE=15,FUSE=16,BUG=17,VOID=18,SPARK=19;
+const C=[[18,10,16],[240,196,96],[58,140,255],[140,134,140],[140,84,44],[255,140,30],[255,78,20],[70,190,80],[176,232,255],[120,70,130],[92,92,104],[190,200,215],[190,255,40],[238,246,255],[255,70,130],[250,205,60],[190,120,90],[255,120,200],[60,0,90],[255,255,255]],SP=[[255,80,120],[255,220,70],[90,220,255],[150,255,110],[200,130,255],[255,160,60]];
+const M=[['Sand',1],['Water',2],['Stone',3],['Wood',4],['Fire',5],['Lava',6],['Plant',7],['Ice',8],['Oil',9],['Powder',10],['Acid',12],['Snow',13],['Rocket',14],['Cloner',15],['Fuse',16],['Bug',17],['Void',18],['Erase',0]];
+$('m').innerHTML=M.map(([n,k])=>`<button data-k="${k}" aria-pressed="${k==1}" style="--c:rgb(${k?C[k]:[230,210,210]})"><i></i>${n}</button>`).join('');
+let W,H,g,l,im,mat=1,paused=0,sc=0,fr=0,n=Math.random;
+function size(){const r=$('w').getBoundingClientRect(),s=Math.max(3,Math.sqrt(r.width*r.height/26000)),w=Math.max(20,r.width/s|0),h=Math.max(20,r.height/s|0);if(w==W&&h==H)return;const o=g,ow=W,oh=H;W=w;H=h;g=new Uint8Array(W*H);l=new Uint8Array(W*H);if(o)for(let y=1;y<=Math.min(H,oh);y++)for(let i=0;i<Math.min(W,ow);i++)g[(H-y)*W+i]=o[(oh-y)*ow+i];c.width=W;c.height=H;im=x.createImageData(W,H);if(!o)scene()}
+const set=(i,k)=>{g[i]=k;l[i]=k==FIRE?20+n()*40:k==STEAM?90+n()*120:k==CLONE?0:k==FW?22+n()*30:k==SPARK?14+n()*34:n()*40};
+const box=(a,b,w,h,k)=>{for(let y=b*H|0;y<(b+h)*H;y++)for(let i=a*W|0;i<(a+w)*W;i++)if(i>=0&&y>=0&&i<W&&y<H)set(y*W+i,k)};
+const S=[()=>{box(0,.93,1,.07,STONE);box(.08,.45,.36,.03,WOOD);box(.12,.3,.26,.15,SAND);box(.56,.6,.03,.33,STONE);box(.9,.6,.03,.33,STONE);box(.59,.7,.31,.23,WATER);box(.6,.2,.26,.05,ICE);box(.15,.86,.3,.07,PLANT);box(.1,.05,.16,.06,LAVA)},
+()=>{box(0,.94,1,.06,STONE);for(let i=0;i<7;i++)box(.5-.06*(i+1),.45+i*.07,.12*(i+1),.07,STONE);box(.44,.4,.12,.4,LAVA);box(.05,.88,.2,.06,PLANT);box(.78,.86,.2,.08,WATER)},
+()=>{box(0,.93,1,.07,STONE);for(let i=0;i<6;i++){box(.06+i*.16,.89,.07,.04,CLONE);box(.075+i*.16,.87,.04,.02,FW)}},
+()=>{box(0,.94,1,.06,STONE);box(.05,.8,.9,.14,PLANT);box(.1,.4,.35,.03,WOOD);box(.12,.34,.3,.06,PLANT);box(.6,.3,.3,.03,WOOD);box(.65,.24,.2,.06,SNOW);for(let i=0;i<5;i++)box(.15+i*.17,.1,.02,.01,BUG);box(.72,.02,.08,.02,CLONE);box(.72,.04,.08,.02,WATER)},
+()=>{box(0,.95,1,.05,STONE);box(.2,.55,.6,.03,WOOD);box(.2,.55,.03,.4,WOOD);box(.77,.55,.03,.4,WOOD);box(.27,.78,.46,.17,GUN);box(.3,.45,.4,.1,OIL);box(.46,.06,.09,.07,LAVA)}];
+function scene(){g.fill(0);S[sc++%S.length]()}
+const sw=(a,b)=>{const t=g[a],u=l[a];g[a]=g[b];l[a]=l[b];g[b]=t;l[b]=u;done[b]=fr&255;done[a]=fr&255};let done=new Uint8Array(0);
+const dens=k=>k==E?0:k==STEAM||k==FIRE?1:k==OIL?2:k==WATER||k==ACID?3:k==LAVA?4:k==SPARK?1.5:k==SAND||k==GUN||k==SNOW||k==BUG?5:9;
+const burn={[WOOD]:.02,[PLANT]:.1,[OIL]:.35,[GUN]:1,[FUSE]:.3,[BUG]:.5};
+function boom(i){const X=i%W,Y=i/W|0,r=5;for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){const p=X+a,q=Y+b;if(a*a+b*b<=r*r&&p>=0&&q>=0&&p<W&&q<H){const j=q*W+p;if(g[j]!=STONE||n()<.25)if(g[j]!=GUN||n()<.6)set(j,FIRE)}}}
+function step(){fr++;if(done.length!=g.length)done=new Uint8Array(g.length);const dir=fr&1;
+for(let y=H-1;y>=0;y--)for(let q=0;q<W;q++){const X=dir?q:W-1-q,i=y*W+X,k=g[i];if(!k||k==STONE||k==WOOD||k==FUSE||done[i]==(fr&255))continue;
+const nb=[y>0?i-W:-1,y<H-1?i+W:-1,X>0?i-1:-1,X<W-1?i+1:-1];
+if(k==FIRE||k==LAVA){for(const j of nb){if(j<0)continue;const o=g[j];if(burn[o]&&n()<burn[o]){if(o==GUN)boom(j);else set(j,FIRE)}else if((o==ICE||o==SNOW)&&n()<.2)set(j,WATER);else if(o==WATER){set(j,STEAM);set(i,k==LAVA?STONE:E);break}else if(k==LAVA&&o==SAND&&n()<.002)set(j,STONE);else if(k==LAVA&&!o&&j==i-W&&n()<.008)set(j,FIRE)}if(g[i]!=k)continue}
+if(k==VOID){for(const j of nb)if(j>=0&&g[j]&&g[j]!=VOID&&g[j]!=STONE&&g[j]!=CLONE)set(j,E);continue}
+if(k==CLONE){for(const j of nb){if(j<0)continue;const o=g[j];if(!l[i]&&o&&o!=CLONE&&o!=VOID&&o!=STONE&&o!=SPARK)l[i]=o;else if(l[i]&&!o&&n()<.12)set(j,l[i]);if(l[i]==FW&&g[j]==FW&&n()<.9)set(j,E)}continue}
+if(k==FW){if(l[i]--<=0||y<2||g[i-W]&&g[i-W]!=SPARK&&g[i-W]!=FW&&n()<.2){set(i,E);const r=5+n()*5;for(let a=0;a<70;a++){const t=n()*6.3,d=r*Math.sqrt(n()),p=X+Math.cos(t)*d|0,z=y+Math.sin(t)*d|0;if(p>=0&&z>=0&&p<W&&z<H&&!g[z*W+p])set(z*W+p,SPARK)}continue}if(!g[i-W]||g[i-W]==SPARK){sw(i,i-W);if(n()<.6){set(i,SPARK);l[i]=6}else set(i,E)}continue}
+if(k==SPARK){if(l[i]--<=0){set(i,E);continue}if(n()<.6)continue}
+if(k==SNOW){if(n()<.5)continue;let m=0;for(const j of nb)if(j>=0&&g[j]==WATER&&n()<.02)m=1;if(m){set(i,WATER);continue}}
+if(k==BUG){let ate=0;for(const j of nb)if(j>=0&&g[j]==PLANT&&n()<.25){sw(i,j);set(i,n()<.12?BUG:E);ate=1;break}if(ate)continue;const f=y<H-1&&g[i+W];if(f&&f!=WATER){const s=n()<.5?1:-1,up2=n()<.12&&y>0?-W:0,j=i+s+up2;if(n()<.35&&X+s>=0&&X+s<W&&!g[j])sw(i,j);continue}}
+if(k==FIRE){if(!l[i]--){set(i,E);continue}}
+if(k==STEAM){if(!l[i]--){set(i,n()<.5?WATER:E);continue}}
+if(k==PLANT){for(const j of nb)if(j>=0&&g[j]==WATER&&n()<.06){set(j,PLANT);if(y>1&&!g[i-W]&&n()<.5)set(i-W,PLANT)}continue}
+if(k==ICE){for(const j of nb)if(j>=0&&g[j]==WATER&&n()<.004)set(j,ICE);continue}
+if(k==ACID){for(const j of nb)if(j>=0&&g[j]&&g[j]!=ACID&&g[j]!=STEAM&&n()<.06){set(j,E);if(n()<.4)set(i,E);break}if(g[i]!=k)continue}
+const d=dens(k),up=d==1,v=up?-1:1,ny=y+v;if(k==LAVA&&n()<.55)continue;
+const can=j=>up?!g[j]:dens(g[j])<d&&dens(g[j])<9;
+if(ny>=0&&ny<H){const j=ny*W+X;if(can(j)){sw(i,j);continue}const s=n()<.5?1:-1;if(X+s>=0&&X+s<W&&can(j+s)){sw(i,j+s);continue}if(X-s>=0&&X-s<W&&can(j-s)){sw(i,j-s);continue}}
+if(d<5){const s=n()<.5?1:-1,r=k==LAVA?1:4;let t=i;for(let a=1;a<=r;a++){const X2=X+s*a;if(X2<0||X2>=W||!can(i+s*a))break;t=i+s*a}if(t!=i)sw(i,t)}}}
+const gc=document.createElement('canvas'),gx=gc.getContext('2d'),g2=document.createElement('canvas'),g3=g2.getContext('2d');let gi,um=[],kept=null;try{kept=localStorage.powderKeep||null}catch{}const pk=()=>W+','+H+','+String.fromCharCode(...[].concat(...Array.from({length:Math.ceil(g.length/9000)},(_,i)=>[...g.slice(i*9000,i*9000+9000)].map(v=>v+65)))),unp=s=>{const m=s.match(/^(\d+),(\d+),([^]*)$/);if(!m)return;const w=+m[1],h=+m[2];g.fill(0);for(let y=1;y<=Math.min(h,H);y++)for(let i=0;i<Math.min(w,W);i++)set((H-y)*W+i,m[3].charCodeAt((h-y)*w+i)-65)};const mk=()=>{um.push([W,H,g.slice(),l.slice()]);if(um.length>20)um.shift()};
+function paint(){if(gc.width!=W||gc.height!=H){gc.width=W;gc.height=H;gi=gx.createImageData(W,H);g2.width=Math.ceil(W/7);g2.height=Math.ceil(H/7)}const e=gi.data;let hot=0;const d=im.data;for(let i=0,p=0;i<g.length;i++,p+=4){const k=g[i],b=k==SPARK?SP[(l[i]>>3)%6]:C[k],v=k==FIRE||k==LAVA?n()*50-20:k?l[i]%20-10:0;let u=v;if(k&&k!=FIRE&&k!=LAVA&&k!=SPARK&&k!=STEAM){if(i>=W&&!g[i-W])u+=k==WATER?46:26;else if(i>=2*W&&!g[i-2*W])u+=k==WATER?16:9;if(i<g.length-W&&!g[i+W])u-=24;if(k==WATER)u+=Math.sin((i%W)*.5+fr*.09+(i/W|0)*.7)*7}if(!k){const y=i/W/H;d[p]=14+y*22;d[p+1]=8+y*8;d[p+2]=20+y*16}else{d[p]=b[0]+u;d[p+1]=b[1]+u;d[p+2]=b[2]+u}d[p+3]=255;const o=k==FIRE||k==LAVA||k==SPARK;if(o){hot=1;e[p]=b[0];e[p+1]=b[1]*.8;e[p+2]=b[2]*.7}e[p+3]=o?255:0}x.globalCompositeOperation='source-over';x.globalAlpha=1;x.putImageData(im,0,0);if(hot){gx.putImageData(gi,0,0);g3.clearRect(0,0,g2.width,g2.height);g3.imageSmoothingEnabled=true;g3.drawImage(gc,0,0,g2.width,g2.height);x.imageSmoothingEnabled=true;x.globalCompositeOperation='lighter';x.globalAlpha=.75;x.drawImage(g2,0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over'}}
+const pt=new Map();
+function dab(a,b){const r=+$('b').value;for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++){const X=(a+i)|0,Y=(b+j)|0;if(i*i+j*j>r*r||X<0||Y<0||X>=W||Y>=H)continue;const q=Y*W+X;if(!mat||!g[q]&&(mat==STONE||mat==WOOD||mat==ICE||mat==PLANT||n()<.35))set(q,mat)}}
+const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)/r.width*W,(e.clientY-r.top)/r.height*H]};
+c.onpointerdown=e=>{if(!pt.size)mk();try{c.setPointerCapture(e.pointerId)}catch{}pt.set(e.pointerId,pos(e));dab(...pos(e))};
+c.onpointermove=e=>{const o=pt.get(e.pointerId);if(!o)return;const p=pos(e),k=Math.ceil(Math.hypot(p[0]-o[0],p[1]-o[1]))||1;for(let i=1;i<=k;i++)dab(o[0]+(p[0]-o[0])*i/k,o[1]+(p[1]-o[1])*i/k);pt.set(e.pointerId,p)};
+c.onpointerup=c.onpointercancel=e=>pt.delete(e.pointerId);
+$('m').onclick=e=>{const b=e.target.closest('button');if(!b)return;mat=+b.dataset.k;for(const o of $('m').children)o.setAttribute('aria-pressed',o==b)};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};$('clear').onclick=()=>{mk();g.fill(0)};$('scene').onclick=()=>{mk();scene()};$('ud').onclick=()=>{const o=um.pop();if(o&&o[0]==W&&o[1]==H){g.set(o[2]);l.set(o[3])}};const fl=(b,t)=>{const o=b.textContent;b.textContent=t;setTimeout(()=>b.textContent=o,900)};$('kp').onclick=e=>{kept=pk();try{localStorage.powderKeep=kept;fl(e.target,'Kept!')}catch{fl(e.target,'Full')}};$('op').onclick=e=>{if(!kept)return fl(e.target,'Empty');mk();unp(kept)};
+const ro=new ResizeObserver(size);ro.observe($('w'));size();
+let lt=0;(function loop(t){if(t-lt>15){lt=t;for(const p of pt.values())dab(...p);if(!paused)step();paint()}requestAnimationFrame(loop)})(0);
+}</script></body></html>
