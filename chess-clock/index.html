@@ -27,6 +27,7 @@ button{cursor:pointer;touch-action:manipulation}
 </style>
 </head>
 <body>
+<script src="haptics.js"></script>
 <style>
 /* The scene is one rendered picture. --c is one centimetre of the real model; x is measured from the clock's middle, z up from its base. */
 #app{max-width:1100px;margin:auto;padding:0 16px}
@@ -184,7 +185,7 @@ function draw(){
 function audio(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume().catch(()=>{})}catch(e){}}
 function tone(f,d,v,type='square',at=0){if(!S.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+at;o.type=type;o.frequency.setValueAtTime(f,t);if(type==='triangle')o.frequency.exponentialRampToValueAtTime(60,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
 function clunk(){if(!S.sound||!ac)return;const n=ac.sampleRate*.035|0,b=ac.createBuffer(1,n,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<n;i++)a[i]=(Math.random()*2-1)*(1-i/n)**3;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;f.type='bandpass';f.frequency.value=1900;g.gain.value=1.1;s.connect(f).connect(g).connect(ac.destination);s.start();const s2=ac.createBufferSource(),g2=ac.createGain();s2.buffer=b;s2.playbackRate.value=1.5;g2.gain.value=.35;s2.connect(g2).connect(ac.destination);s2.start(ac.currentTime+.028);tone(190,.07,.5,'triangle')}
-const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+const buzz=p=>{try{localStorage.shelfBuzz!='0'&&navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 async function awake(){try{if(!lock||lock.released)lock=await navigator.wakeLock.request('screen')}catch(e){}}
 
 function tick(){cancelAnimationFrame(raf);if(S.mode!=='run')return;

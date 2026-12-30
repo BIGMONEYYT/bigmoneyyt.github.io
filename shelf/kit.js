@@ -5,7 +5,6 @@ if(P){class A extends P{constructor(...a){super(...a);const g=this.createGain(),
 if(window.speechSynthesis){const s=speechSynthesis.speak.bind(speechSynthesis);try{speechSynthesis.speak=u=>{if(!muted())s(u)}}catch{}}
 addEventListener('storage',e=>{if(e.key=='shelfMute')all.forEach(([a,g])=>g.gain.setTargetAtTime(muted()?0:1,a.currentTime,.05))});
 document.addEventListener('visibilitychange',()=>{if(!keep)all.forEach(([a])=>document.hidden?a.suspend():a.resume().catch(()=>{}))});
-addEventListener('click',e=>{if(e.target.closest?.('button')&&get('shelfBuzz')!='0')try{navigator.vibrate?.(7)}catch{}},true);
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
 function noise(n=128,a=.12){const c=mk(n,n),x=c.getContext('2d'),d=x.createImageData(n,n);for(let i=0;i<d.data.length;i+=4){const v=rnd();d.data[i]=d.data[i+1]=d.data[i+2]=v>.5?255:0;d.data[i+3]=Math.abs(v-.5)*2*a*255}x.putImageData(d,0,0);return c}
 // Paints real-looking wood into a box. Grain runs along the longer side.
@@ -16,4 +15,24 @@ const url=(w,h,f)=>{const c=mk(w,h);f(c.getContext('2d'));return`url(${c.toDataU
 const table=(col,W=900,H=1400,n=5)=>url(W,H,x=>{for(let i=0;i<n;i++){const w=W/n;plank(x,i*w,0,w+1,H,0,col,1.6);x.fillStyle='rgba(20,6,0,.42)';x.fillRect(i*w,0,2.4,H);x.fillStyle='rgba(255,230,190,.13)';x.fillRect(i*w+2.4,0,1.5,H)}const g=x.createRadialGradient(W*.4,H*.22,60,W*.5,H*.5,H*.72);g.addColorStop(0,'rgba(255,240,210,.2)');g.addColorStop(1,'rgba(20,5,0,.42)');x.fillStyle=g;x.fillRect(0,0,W,H)});
 window.kit={noise,plank,table,mk,rnd,mix(a,b,f){const h=v=>{if(v.length==4)v='#'+[...v.slice(1)].map(q=>q+q).join('');return[1,3,5].map(i=>parseInt(v.substr(i,2),16))},p=h(a),q=h(b);return'#'+p.map((v,i)=>Math.round(v+(q[i]-v)*f).toString(16).padStart(2,0)).join('')}};
 const st=document.createElement('style');st.textContent=`html{overflow-x:clip;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}button{touch-action:manipulation;-webkit-touch-callout:none}:root{--grain:url(${noise(140,.035).toDataURL()})}button:not(:disabled):active{filter:brightness(.93)}`;document.head.append(st);
+})();
+// A small vibration on every press. Android: the vibration motor. iPhone: Safari has no vibration
+// command, but a finger that lands on a real switch gives a tick, so each button gets an invisible one.
+(()=>{
+const off=()=>{try{return localStorage.shelfBuzz=='0'}catch{}},ios=!navigator.vibrate&&/iPhone/.test(navigator.userAgent)&&'switch'in HTMLInputElement.prototype;
+const DOWN='[data-n].w,[data-n].b,canvas,.hit',PRESS='button,a[href],summary,select,label,input[type=checkbox],input[type=radio],[role=button]',v=n=>{if(!off())try{navigator.vibrate?.(n)}catch{}};
+window.canBuzz=ios||!!navigator.vibrate&&matchMedia('(pointer:coarse)').matches;
+if(navigator.vibrate){
+ // things you play fire on touch; buttons fire on the finished tap, so scrolling past them stays quiet
+ addEventListener('pointerdown',e=>{if(e.target.closest?.(DOWN))v(14)},true);
+ addEventListener('click',e=>{const t=e.target;if(e.isTrusted&&t.closest?.(PRESS)&&!t.closest(DOWN))v(18)},true);
+ let last='';addEventListener('input',e=>{const t=e.target;if(t.type!='range')return;const k=Math.round((t.value-t.min)/((t.max||100)-t.min)*20);if(k!==last){last=k;v(6)}},true);
+}
+if(!ios)return;
+const st=document.createElement('style');st.textContent=':where(button,a[href],summary){position:relative}:where(button,a[href],summary,[data-n].w,[data-n].b){isolation:isolate}input.hz{all:initial;pointer-events:inherit!important;-webkit-appearance:auto!important;appearance:auto!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;z-index:9;display:block!important;cursor:pointer;touch-action:inherit;-webkit-tap-highlight-color:transparent}:disabled>input.hz,.hzoff input.hz{display:none!important}';document.head.append(st);
+let q=0;const scan=()=>{q=0;document.documentElement.classList.toggle('hzoff',!!off());document.querySelectorAll('button,a[href],summary,[data-n].w,[data-n].b').forEach(b=>{if(b.lastElementChild?.className=='hz'||b.querySelector(':scope>.hz'))return;const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');i.className='hz';i.tabIndex=-1;i.setAttribute('aria-hidden','true');b.append(i)})},ask=()=>{q=q||requestAnimationFrame(scan)};
+// the tap belongs to the button underneath, so pass it on and keep the switch itself out of sight of the page
+addEventListener('click',e=>{const t=e.target;if(t.className!='hz')return;e.stopImmediatePropagation();const b=t.parentElement;if(b&&!b.disabled)b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,detail:e.detail||1,clientX:e.clientX,clientY:e.clientY,button:0}));ask()},true);
+for(const k of['input','change'])addEventListener(k,e=>{if(e.target.className=='hz')e.stopImmediatePropagation()},true);
+new MutationObserver(ask).observe(document.documentElement,{childList:true,subtree:true});addEventListener('storage',ask);addEventListener('change',e=>{if(e.target.className!='hz')setTimeout(ask)});addEventListener('DOMContentLoaded',scan);ask();
 })();
