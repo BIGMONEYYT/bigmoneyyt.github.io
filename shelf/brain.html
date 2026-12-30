@@ -14,7 +14,7 @@ h1,h2,.big{font-family:"Rammetto One",Impact,sans-serif;font-weight:400;line-hei
 #home{min-height:100%;display:flex;flex-direction:column}
 #home header{padding:26px 20px 18px;max-width:1000px;width:100%;margin:auto auto 0}#home h1{font-size:clamp(38px,10vw,52px)}#home p{margin:8px 0 0}
 #list{flex:1;display:grid;grid-template-columns:1fr}
-#list button{background:var(--c);color:var(--k);text-align:left;padding:16px 20px;min-height:92px;display:flex;align-items:center;gap:16px}
+#list button{background:var(--grain),linear-gradient(115deg,#ffffff38,#fff0 45%,#0000001f),var(--c);color:var(--k);text-align:left;padding:16px 20px;min-height:92px;display:flex;align-items:center;gap:16px}
 #list svg{width:58px;height:58px;flex:none}#list span{flex:1}#list b{display:block;font:400 21px/1.15 "Rammetto One",Impact,sans-serif}#list em{font-style:normal;font-weight:700;text-align:right}
 @media(min-width:700px){#list button{padding-inline:max(20px,calc(50vw - 480px))}}
 #game{position:fixed;inset:0;background:var(--c);color:var(--k);display:flex;flex-direction:column}
@@ -22,12 +22,12 @@ h1,h2,.big{font-family:"Rammetto One",Impact,sans-serif;font-weight:400;line-hei
 #st{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:20px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .big{font-size:clamp(34px,10vw,60px)}.go{background:#151515;color:#fff;border-radius:16px;min-height:58px;padding:0 30px;font-size:19px}
 #st p{margin:0;max-width:34ch}
-.dot{position:absolute;width:64px;height:64px;border-radius:50%;background:radial-gradient(circle,#fff 0 18%,#e6352b 19% 48%,#fff 49% 68%,#e6352b 69%)}
-.si{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(330px,82vw)}.si button{aspect-ratio:1;border-radius:26px;opacity:.45;border:4px solid #151515}.si .lit{opacity:1;transform:scale(1.04)}
+.dot{position:absolute;width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 34% 26%,#ffffff9c,#fff0 38%,#0000004d 100%),radial-gradient(circle,#fff 0 18%,#e6352b 19% 48%,#fff 49% 68%,#e6352b 69%);box-shadow:0 7px 10px #0007,inset 0 0 0 2px #7d120b66}
+.si{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(330px,82vw)}.si button{box-shadow:inset 0 5px 5px #ffffff70,inset 0 -9px 12px #0005,0 7px 0 #0b0b0b,0 12px 14px #0005;aspect-ratio:1;border-radius:26px;opacity:.45;border:4px solid #151515}.si button{opacity:1!important;filter:brightness(.58) saturate(.9)}.si .lit{filter:none!important;box-shadow:inset 0 0 34px #fffc,0 0 30px #fff9,0 7px 0 #0b0b0b;opacity:1;transform:scale(1.04)}
 input{font:700 30px Figtree,system-ui,sans-serif;text-align:center;width:min(320px,86vw);height:64px;border:4px solid #151515;border-radius:16px;background:#fff;color:#151515}
 .ch{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:min(360px,90vw)}.ch button{min-height:62px;border-radius:14px;background:#151515;color:#fff}
 .bar{width:min(320px,80vw);height:14px;border-radius:7px;background:#0002;overflow:hidden}.bar i{display:block;height:100%;background:#151515}
-.pr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:min(400px,92vw)}.pr button{aspect-ratio:1;border-radius:16px;background:#151515;padding:10px}.pr button svg{width:100%;height:100%;visibility:hidden}.pr .u{background:#fff}.pr .u svg{visibility:visible}.pr .ok{opacity:.55}
+.pr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:min(400px,92vw)}.pr button{box-shadow:0 5px 0 #0006,inset 0 2px 1px #ffffff40;background-image:repeating-linear-gradient(45deg,#ffffff14 0 5px,#0000 5px 10px)!important;aspect-ratio:1;border-radius:16px;background:#151515;padding:10px}.pr button svg{width:100%;height:100%;visibility:hidden}.pr .u{background:#fff!important}.pr .u svg{visibility:visible}.pr .ok{opacity:.55}
 .hb{display:flex;align-items:flex-end;gap:5px;height:84px}.hb i{width:20px;background:#0003;border-radius:5px 5px 0 0}.hb i:last-child{background:#151515}#list .sr{display:block;margin-top:4px}#list .sr svg{width:19px;height:19px;display:inline}.sr svg{width:44px;height:44px}
 </style></head><body>
 <div id="home"><header><h1>Brain arcade</h1><p id="tt"></p></header><div id="list"></div></div>

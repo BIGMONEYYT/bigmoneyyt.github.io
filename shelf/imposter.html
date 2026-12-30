@@ -5,15 +5,15 @@
 <script src="kit.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=DM+Sans:wght@500;700&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box;min-width:0}html,body{min-height:100%}body{margin:0;color-scheme:light;background:#ff4f9a;color:#1a0610;font:500 17px/1.45 "DM Sans",system-ui,sans-serif;overflow-x:clip}
+*{box-sizing:border-box;min-width:0}html,body{min-height:100%}body{margin:0;color-scheme:light;background:var(--grain),radial-gradient(circle at 40% 10%,#ff86ba,#ff4f9a 45%,#d3256f) fixed;background-color:#ff4f9a;color:#1a0610;font:500 17px/1.45 "DM Sans",system-ui,sans-serif;overflow-x:clip}
 main{max-width:520px;min-height:100vh;min-height:100svh;margin:auto;padding:22px 16px 36px;display:flex;flex-direction:column;gap:14px}
 h1,h2{font:400 clamp(31px,9vw,44px)/1.04 "Bowlby One",Impact,sans-serif;margin:0;overflow-wrap:anywhere}h2{font-size:21px;margin-top:8px}p{margin:0}
 button,input,textarea{font:700 17px "DM Sans",system-ui,sans-serif;border:0;border-radius:14px;min-height:48px}button{background:#fff;color:#1a0610;padding:0 16px;cursor:pointer;touch-action:manipulation}input,textarea{background:#fff;color:#1a0610;padding:10px 14px;width:100%}
 :focus-visible{outline:3px solid #1a0610;outline-offset:3px}.go{background:#1a0610;color:#fff;min-height:62px;font-size:20px;margin-top:auto}
 .c{display:flex;flex-wrap:wrap;gap:8px}[aria-pressed=true]{background:#1a0610;color:#fff}form{display:flex;gap:8px}
 .mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px}
-#pk{width:min(330px,100%);aspect-ratio:3/4;background:#1a0610;color:#fff;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
-#pk.o{background:#fff;color:#1a0610}#pk.o.i{background:#ffe23d}#pk b{font:400 clamp(28px,9vw,40px)/1.08 "Bowlby One",Impact,sans-serif;overflow-wrap:anywhere}#pk svg{width:130px}
+#pk{width:min(330px,100%);aspect-ratio:3/4;box-shadow:0 2px 1px #ffffff50 inset,0 22px 30px -6px #5b0029b0,0 0 0 7px #fff inset,0 0 0 9px #ff4f9a inset;background:repeating-linear-gradient(45deg,#ffffff0d 0 9px,#0000 9px 18px),repeating-linear-gradient(-45deg,#ffffff0d 0 9px,#0000 9px 18px),#1a0610;color:#fff;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+@media (prefers-reduced-motion:no-preference){#pk.o{animation:fl .26s ease-out}@keyframes fl{from{transform:perspective(700px) rotateY(82deg)}}}#pk.o{background:var(--grain),linear-gradient(160deg,#fff,#f3ecee);color:#1a0610}#pk.o.i{background:var(--grain),linear-gradient(160deg,#fff08a,#ffcf14)}#pk b{font:400 clamp(28px,9vw,40px)/1.08 "Bowlby One",Impact,sans-serif;overflow-wrap:anywhere}#pk svg{width:130px}
 .t{font:400 76px/1 "Bowlby One",Impact,sans-serif;font-variant-numeric:tabular-nums}.s{display:flex;justify-content:space-between;border-bottom:2px solid #1a061033;padding:7px 0}
 </style></head><body><main id="m"></main>
 <script>{
