@@ -88,7 +88,7 @@ export function createAudio() {
   const get = name => bufs[name] ? Promise.resolve(bufs[name]) : (pend[name] ||= renderSound(name).then(a => (bufs[name] = a.map(d => { const b = new AudioBuffer({ length: d.length, numberOfChannels: 1, sampleRate: SR }); b.copyToChannel(d, 0); return b; }))));
   async function renderAll() { for (const n of ORDER) { await get(n).catch(() => {}); await new Promise(r => setTimeout(r, 12)); } }
   let started = null; const ready = () => (started ||= OAC ? renderAll() : Promise.resolve());
-  function impulse() { const n = SR * 1.1 | 0, b = ctx.createBuffer(2, n, SR); for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let l = 0; for (let i = 0; i < n; i++) { const e = Math.exp(-i / SR * 5.2); l += ((Math.random() * 2 - 1) - l) * (.55 * e + .08); d[i] = l * e * .5; } } return b; }
+  function impulse() { const SR = ctx.sampleRate, n = SR * 1.1 | 0, b = ctx.createBuffer(2, n, SR); for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let l = 0; for (let i = 0; i < n; i++) { const e = Math.exp(-i / SR * 5.2); l += ((Math.random() * 2 - 1) - l) * (.55 * e + .08); d[i] = l * e * .5; } } return b; } // must match the device's own rate, or ConvolverNode throws
   function init() {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) return; ctx = new AC({ latencyHint: 'interactive' });
     master = ctx.createGain(); master.gain.value = .85; const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 8; comp.attack.value = .002; comp.release.value = .16;

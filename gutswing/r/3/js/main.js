@@ -112,6 +112,9 @@ let world, collider, game, net, terminal, gore, xrInput, screenInput, input, aud
 let area = '', ambience = null, paused = false, recentre = false, snapReady = true, last = 0, simT = 0;
 const tips = [new THREE.Vector3(), new THREE.Vector3()], fingertips = () => { const me = game.view.mine; if (!me || !me.ok) return null; me.ape.fingertip('left', tips[0]); me.ape.fingertip('right', tips[1]); return tips; }; // the index fingers press the computer's keys
 const profile = () => ({ name: settings.get('name') || 'YOU', color: [settings.get('colorR'), settings.get('colorG'), settings.get('colorB')] });
+// Sound must never stop the game: a failing audio call is logged once and skipped.
+const NO_LOOP = { setGain() {}, setPos() {}, stop() {} };
+function quietly(a) { const o = {}, said = new Set(); for (const k in a) o[k] = typeof a[k] !== 'function' ? a[k] : (...x) => { try { const r = a[k](...x); if (r && typeof r.catch === 'function') r.catch((e) => console.warn('sound', k, e)); return r; } catch (e) { if (!said.has(k)) { said.add(k); console.warn('sound', k, e); } return k === 'loop' ? NO_LOOP : undefined; } }; return o; }
 function slap(surface, pos, gain, bone) { const t = bone ? 'bone' : surface ? surface.type : 'dirt'; audio.play('slap_' + (t === 'ice' ? 'concrete' : t), { pos, gain, rate: 0.9 + Math.random() * 0.22 }); }
 
 async function boot() {
@@ -121,7 +124,7 @@ async function boot() {
   // Real bytes where the browser tells us, finished parts otherwise.
   const seen = watchDownloads((name, f) => { const k = /^world/.test(name) ? 'world' : /^(monster|choir)/.test(name) ? 'monster' : /^gore/.test(name) ? 'gore' : 'ape'; marks[k] = Math.max(marks[k], Math.min(0.9, f * 0.9)); show(); });
   const part = (k, p) => p.then((v) => { marks[k] = 1; show(); return v; }); show();
-  net = createNet({ getProfile: profile }); audio = createAudio();
+  net = createNet({ getProfile: profile }); audio = quietly(createAudio());
   const [w] = await Promise.all([part('world', buildWorld(scene, renderer)), part('ape', loadApe()), part('monster', loadMonster()), part('gore', loadGore()), part('net', Promise.race([net.init(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}))]); seen();
   world = w; collider = loco.collider = new Collider(world.colliderGeometry, world.surfaceOf); gore = createGore(scene, world); xrInput = new XRInput();
   input = xrInput; loco.onTouch = (side, speed, surface, pos) => {
