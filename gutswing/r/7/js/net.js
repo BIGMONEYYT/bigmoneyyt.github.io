@@ -1,8 +1,9 @@
 // net.js - GUTSWING multiplayer. Peer-to-peer star: the room host relays to everyone (max 10).
 // Identity: each device makes a signing key once. Player ID = hash of its public key, proven on every join,
-// so a name can be copied but an ID cannot. Bans live in gutswing/bans.json (only the repo owner can change it):
+// so a name can be copied but an ID cannot. Voice chat (voice.js) rides on the same personal Peer: voicePeer(), peerIdOf(id), 'roster' events.
+// Bans live in gutswing/bans.json (only the repo owner can change it):
 //   {"v":1,"bans":[{"id":"<first 8+ characters of player ID>","name":"note","reason":"...","until":"2027-01-31" or null}]}
-const VERSION = 2, PREFIX = 'gutswing-' + VERSION + '-', MAX = 10, SHARDS = 20;
+const VERSION = 3, PREFIX = 'gutswing-' + VERSION + '-', MAX = 10, SHARDS = 20;
 const HB_MS = 1000, DEAD_MS = 5000, DELAY = 100, U_ID = 37, PKT = 80;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ICE = [
@@ -22,6 +23,8 @@ export function cleanName(s) {
   s = String(s || '').replace(/[^\w .-]/g, '').trim().slice(0, 20);
   return !s || BAD.test(s.replace(/[ ._-]/g, '')) ? 'APE' + (100 + Math.floor(Math.random() * 900)) : s;
 }
+// First-visit name, Gorilla Tag style: no typing needed to play. Web pages can't read the Meta username (only the native Platform SDK can).
+export function autoName() { return cleanName('GORILLA' + String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0')); }
 export function cleanCode(c) { c = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return c.length >= 4 && c.length <= 10 && !BAD.test(c) ? c : null; }
 export function randomCode() { return [...crypto.getRandomValues(new Uint32Array(6))].map((v) => CODE_CHARS[v % CODE_CHARS.length]).join(''); }
 const cleanColor = (c) => [0, 1, 2].map((i) => { const v = Math.round(+c?.[i]); return v >= 0 && v <= 9 ? v : 5; });
@@ -133,8 +136,11 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'gu
   const ask = (K, m, types, ms = 5000) => new Promise((res) => { let d = 0; const fin = (v) => { if (d) return; d = 1; clearTimeout(t); K.onMsg = null; K.onClose = null; res(v); }; const t = setTimeout(() => fin(null), ms); K.onMsg = (x) => { if (types.includes(x.t)) fin(x); }; K.onClose = () => fin(null); K.send(m); });
 
   /* ---------- shared bookkeeping ---------- */
-  function addPeer(e) { const had = peers.has(e.id); const p = peers.get(e.id) || { id: e.id, lastSeen: now() }; p.name = cleanName(e.name); p.color = cleanColor(e.color); p.slot = e.slot; peers.set(e.id, p); if (!tracks.has(e.id)) tracks.set(e.id, new Track()); if (!had) emit('join', p); }
-  function dropPeer(id) { const p = peers.get(id); if (!p) return; peers.delete(id); tracks.delete(id); emit('leave', p); }
+  function addPeer(e) {
+    const had = peers.has(e.id), p = peers.get(e.id) || { id: e.id, lastSeen: now() }, name = cleanName(e.name), peer = typeof e.peer === 'string' && e.peer ? e.peer.slice(0, 80) : null, moved = !had || p.name !== name || p.peer !== peer;
+    p.name = name; p.color = cleanColor(e.color); p.slot = e.slot; p.peer = peer; peers.set(e.id, p); if (!tracks.has(e.id)) tracks.set(e.id, new Track()); if (!had) emit('join', p); if (moved) emit('roster');
+  }
+  function dropPeer(id) { const p = peers.get(id); if (!p) return; peers.delete(id); tracks.delete(id); emit('leave', p); emit('roster'); }
   function clearNpcs() { npcs.clear(); npcTracks.clear(); npcMetaKey = ''; }
   function goOffline(keep) { room = null; api.state = keep || 'offline'; api.room = null; api.isHost = true; for (const id of [...peers.keys()]) dropPeer(id); clearNpcs(); }
 
@@ -162,7 +168,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'gu
         const old = room.members.get(id); if (old) { room.members.delete(id); old.K.onClose = null; old.K.close(); }
         if (room.members.size >= MAX - 1) { K.send({ t: 'full' }); setTimeout(K.close, 300); return; }
         const used = new Set([room.slot, ...[...room.members.values()].map((x) => x.slot)]); let slot = 0; while (used.has(slot)) slot++;
-        mem = { id, slot, K, peer: String(hi.peer || K.peer).slice(0, 80), name: cleanName(hi.name), color: cleanColor(hi.color) }; room.members.set(id, mem);
+        mem = { id, slot, K, peer: String(K.peer || hi.peer).slice(0, 80), name: cleanName(hi.name), color: cleanColor(hi.color) }; room.members.set(id, mem);
         K.send({ t: 'welcome', slot, list: roster(), host: me.id, world: lastWorld, npcs: [...npcs.values()] }); addPeer(mem); tellRoster();
       }
     };
@@ -229,6 +235,8 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'gu
       list.forEach((n, i) => { const p = n.pose, f = p.fingers, b = packPose(2, i, npcSeq, now(), q(p.head), q(p.left), q(p.right), f ? [f.left.index, f.left.grip, f.left.thumb, f.right.index, f.right.grip, f.right.thumb] : null, p.mouth, p.state); for (const m of room.members.values()) m.K.sendU(b); });
     },
     getNpc(id, out) { const n = npcs.get(id), O = npcTracks.get(id)?.sample(); if (!n || !O) return false; fillPose(O, out); return true; },
+    voicePeer() { return mePeer && !mePeer.destroyed ? mePeer : null; }, // the personal Peer: media calls go peer to peer, not through the host
+    peerIdOf(id) { if (me && id === me.id) return mePeer && !mePeer.destroyed ? mePeer.id : null; return peers.get(id)?.peer || null; },
     kick(id) { const m = room?.host && room.members.get(id); if (m) boot(m, 'KICKED BY HOST'); },
     players() { const a = me ? [{ id: me.id, shortId: me.id.slice(0, 8).toUpperCase(), name: prof().name, isHost: !room || room.host, isMe: true }] : []; for (const p of peers.values()) a.push({ id: p.id, shortId: p.id.slice(0, 8).toUpperCase(), name: p.name, isHost: !!room && !room.host && room.hostId === p.id, isMe: false }); return a; },
     on(e, f) { (L[e] || (L[e] = [])).push(f); return () => { L[e] = L[e].filter((x) => x !== f); }; },

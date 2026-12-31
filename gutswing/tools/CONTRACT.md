@@ -80,3 +80,56 @@ User asked: (1) sound a little quieter; (2) hands a little smaller, about Gorill
  Collider: replace the bumpy 146k collider by a SMOOTH one (<= 45k tris): Gorilla Tag surfaces are smooth, and bark ridges / noise knock pushes sideways and ruin wall climbing. Trunks/branches = smooth tapered tubes at the mean surface, walls flat, floors smooth; no micro-bumps, edge cracks or internal faces; max visual gap ~4 cm on hand surfaces. Update nav/validation so it still passes with it. surfaceOf slip: null everywhere except ice and wet meat (Gorilla Tag default grip).
 ### A: everything else (locomotion, xrinput, main, modes, bots, net, settings, terminal wiring)
  See the A brief. New world ents flag for "is monster" + kind; NPC entries {id, kind:'monster', mk:<monster id>, name, color, pose, flags}. Bump VERSION in net.js to 2.
+
+# UPDATE 7 (user requests, 2026-12-31). THIS SECTION OVERRIDES EVERYTHING ABOVE
+Work ONLY in /home/claude/bigmoneyyt.github.io/gutswing/r/7/ (a copy of live r/6), index.html (agent A only) and /home/claude/gutswing-tools/test7/<A|B|C>/ for your own tests. r/6 is LIVE: never touch it. Never run git (no commit, no push): the lead publishes. No browser exists here: test with node (three@0.180 is installed in /home/claude/gutswing-tools/testA/node_modules; see testA/load4.mjs for how modules are copied and imported). Four cores shared by three agents: be economical, no long busy loops.
+Keep every working feature. Movement (locomotion.js gains, Player.cs port) must not change. Nothing has legs. Monster ids stay choirmaw / knucklewright / tallow inside the code (assets, network, saved data use them); only names and looks change.
+"Gilla" = the Quest game Gilla the user plays. "Lethal Ape" = another fan game the user names as the model for usernames.
+
+## What the user asked for
+1. Clicking the game link takes you straight into the game: no typing a username. Use the Meta username automatically if any Meta-supported way exists for a web page (it doesn't: web pages can't read it; only the native Platform SDK can). Nickname can be set on the in-game computer.
+2. Working voice chat: hear other players in the room, in normal play and in Be the Monster.
+3. Gore setting inside the Be the Monster menu, next to the monster selection; each monster has its own gore.
+4. Be the Monster (the existing menu panel, opened with the left menu button, in CASUAL): keep it, don't make another; ONE player is the monster per round.
+5. Three monsters: BONE GUY (default, unlocked for all; grabs and overpowers players, like Gilla's Bone Guy), KNUCKLE GUY (like Gilla's Crush Monster: own movement feel and animations, grabs players, crushes, different from Bone Guy), FIRE GUY (both hands visibly on fire with animated flames; grabs like Bone Guy; mini flame burst on a 5 s cooldown that travels forward and makes an impact effect sized to the burst; own fire effects, animations and sounds). All share the grab/close-range system; specials add to it.
+6. Levels: earned by surviving a whole Be the Monster round and by winning one. Bone Guy free, Knuckle Guy needs a level, Fire Guy a higher level, configurable. Player sees level, progress to next, unlocked and locked monsters and the level each needs. Progress is saved.
+7. Real functionality, multiplayer, no placeholders.
+
+## Mapping
+choirmaw -> BONE GUY (pale bone, exposed ribs; ability 'grab'), knucklewright -> KNUCKLE GUY (ability 'crush'), tallow -> FIRE GUY (ability 'flame'). MONSTERS order: Bone Guy, Knuckle Guy, Fire Guy (menu cards follow it).
+
+## Shared interfaces (exact)
+### B: monster-list.js
+ MONSTERS = [{ id, name, blurb, home, color, ability: 'grab'|'crush'|'flame' }] in the order above. Names exactly 'BONE GUY', 'KNUCKLE GUY', 'FIRE GUY'.
+### B: js/monsterfx.js (new)
+ export const FLAME = { speed: 11, range: 16, cooldown: 5, radius: (s) => 0.18 + 0.32 * s }   // s = burst size 0.3..1
+ export const CRUSH = { radius: (s) => 1.2 + 1.8 * s, cooldown: 4 }
+ export function createMonsterFX({ scene, audio, gore }) -> {
+   attach(kind, body, { local }) -> { update(dt, pose), dispose() }   // permanent look for one avatar: FIRE GUY both hands burning (animated, lit, seen in first person too), BONE GUY bone dust/rattle, KNUCKLE GUY grit off the fists. Cheap: Quest 2 with 10 players.
+   charge(body, side, s)          // FIRE GUY charging glow on one hand, s 0..1 (0 = off)
+   flame(id, from[3], dir[3], s)  // draw a burst leaving the hand, flying straight at FLAME.speed until impact(id) or FLAME.range
+   impact(id|null, at[3], s, onBody) // explosion/scorch sized by s; ends flame id
+   crush(at[3], s)                // KNUCKLE GUY fist-slam shockwave, dust, cracks
+   grab(at[3], kind), release(at[3], kind)
+   update(dt), clear()
+ }
+### B: gore.js additions
+ gore.monsterKill(target, dir, victimColor, killerKind)  // target = ape body (as gore.burst) or Vector3. Honours setLevel: goo = neon slime only; bloody = blood, nobody comes apart; feral = full. Per killer: choirmaw bone shards + blood; knucklewright flattened crush splat; tallow charred embers, ash, smoke. Must work on every level.
+### B: audio.js sound names (add to DEF, synthesised like the others; callers check audio.has(name))
+ flame_charge, flame_whoosh, flame_hit, fire_crackle (loop), crush_slam, grab_squelch, bone_rattle, level_up, unlock
+### A: net.js
+ VERSION = 3. api.voicePeer() -> personal Peer or null. api.peerIdOf(playerId) -> that player's personal PeerJS id (from roster/members) or null. emit('roster') whenever the player list changes. Nothing else in the wire format changes.
+### A: js/voice.js (new)
+ export function createVoice({ net, audio, settings }) -> { start(), update(listenerCamera, headOf /* id => Vector3|null */), mute(id, on), isMuted(id), level(id) /* 0..1 speaking */, myLevel(), get state() /* 'off'|'asking'|'on'|'listen-only'|'denied' */ }
+ main.js creates it, sets game.voice = voice, calls voice.update every frame. Settings keys (already added by the lead): mic (bool, default true), voiceVol (0..10, default 8). audio.voiceBus() (added by the lead) is a GainNode into the master mix (null before audio.unlock()); audio.context() is the AudioContext.
+### C: js/progress.js (new)
+ export const LEVELS = { xpPerLevel: (lvl) => 100 + 25 * (lvl - 1), unlock: { choirmaw: 1, knucklewright: 3, tallow: 6 }, xp: { survive: 60, apesWin: 25, monsterWin: 100, monsterTry: 20, catch: 10 } }  (configurable in one place)
+ export const progress = { level(), xp(), toNext() -> {have, need}, add(xp, why) -> {levelUp, unlocked:[ids]}, isUnlocked(id), needs(id), on(fn) }  saved in localStorage 'gutswing.progress.v1'.
+### C: settings use
+ menu writes settings 'gore' (goo|bloody|feral) and 'mic'. Game already calls gore.setLevel on change.
+
+## Ownership
+A (LINK + VOICE): index.html, js/main.js, js/net.js, js/voice.js, js/terminal.js.
+B (MONSTERS + GORE + FX): js/monster-list.js, js/monster.js, js/monsterfx.js, js/gore.js, js/ape.js, js/audio.js (sounds only; keep context()/voiceBus()), assets/*, tools/chars/*.
+C (ROUNDS + LEVELS + MENU): js/modes.js, js/menu.js, js/progress.js, js/bots.js, js/xrinput.js, js/settings.js, minimal hook in js/locomotion.js for being held (no tuning changes).
+If you need something in a file you don't own, write it in your report as an exact patch; the lead applies it. Don't edit it yourself.

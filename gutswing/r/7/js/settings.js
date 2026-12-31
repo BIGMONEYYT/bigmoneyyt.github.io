@@ -9,6 +9,9 @@ const DEFAULTS = {
   colorR: 6, colorG: 2, colorB: 1, // 0..9 each
   volume: 6,             // 0..10, how loud it feels; audio.js turns it into gain
   vignette: false,       // comfort only, off by default
+  mic: true,             // voice chat: send my microphone (others are always heard unless muted)
+  voiceVol: 8,           // 0..10, how loud other players' voices are
+  pickMonster: 'choirmaw', // the Be the Monster card last chosen in the menu
 };
 const values = { ...DEFAULTS };
 const listeners = new Map();

@@ -6,7 +6,7 @@
 <title>GUTSWING</title>
 <meta name="description" content="Arm-swinging ape carnage for your VR headset. Plays in the browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 100'%3E%3Cpath fill='%23b3160e' d='M0 12 12 0H60V20H22V80H40V62H30V44H60V100H12L0 88Z'/%3E%3C/svg%3E">
-<script type="importmap">{"imports":{"three":"./r/6/vendor/three.module.min.js","three-mesh-bvh":"./r/6/vendor/three-mesh-bvh.js"}}</script>
+<script type="importmap">{"imports":{"three":"./r/7/vendor/three.module.min.js","three-mesh-bvh":"./r/7/vendor/three-mesh-bvh.js"}}</script>
 <style>
 :root{--ink:#241010;--paper:#d8c49c;--paper2:#c4ab7c;--red:#a8140c;--wet:#d4220f;--dark:#120807;--faded:#6a4a38;color-scheme:dark;
   --cond:"Roboto Condensed","Arial Narrow","Helvetica Neue Condensed",Impact,sans-serif;--body:Roboto,"Segoe UI",system-ui,sans-serif}
@@ -35,6 +35,7 @@ input[type=text]{width:100%;font:700 21px/1 var(--cond);color:var(--ink);backgro
 input[type=text]:focus{outline:3px solid var(--red);outline-offset:1px}
 input::placeholder{color:#7d6248;opacity:1}
 .hint{font-size:13px;margin:6px 0 0;color:#54382a}
+.you{margin:0;font:600 17px/1.5 var(--body)} .you b{font:800 27px/1 var(--cond);letter-spacing:.02em;color:var(--red);overflow-wrap:anywhere}
 .row{margin-top:18px}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);border:2px solid var(--ink)}
 .seg button{all:unset;cursor:pointer;text-align:center;font:800 16px/1 var(--cond);padding:12px 4px;border-left:2px solid var(--ink)}
@@ -92,9 +93,8 @@ body.screen #keys{display:block} #keys b{font:800 15px/1 var(--cond)}
     <svg class="string" viewBox="0 0 90 290" aria-hidden="true"><path fill="none" stroke="#8c7350" stroke-width="5" d="M43 0C47 90 38 170 45 268"/><path fill="none" stroke="#c9b083" stroke-width="2" stroke-dasharray="7 5" d="M43 0C47 90 38 170 45 268"/></svg>
     <form class="tag" id="tag" autocomplete="off">
       <i class="hole"></i>
-      <label class="f" for="name">META USERNAME</label>
-      <input type="text" id="name" maxlength="20" spellcheck="false" autocapitalize="off" placeholder="type it here">
-      <p class="hint">Friends see this over your head. Use your headset username, not your real name.</p>
+      <p class="you" id="you">You're <b id="youName">APE</b>. Change it on the computer in the Stump.</p>
+      <p class="hint" id="micHint"></p>
       <div class="row"><span class="lab">WHERE</span>
         <div class="seg" id="where"><button type="button" data-v="public">PUBLIC</button><button type="button" data-v="private">PRIVATE</button><button type="button" data-v="solo">OFFLINE</button></div>
         <p class="hint" id="whereHint"></p>
@@ -118,6 +118,6 @@ window.__oops=function(m){var o=document.getElementById('oops');o.hidden=false;i
 addEventListener('error',function(e){__oops((e.message||'A file failed to load')+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''))});
 addEventListener('unhandledrejection',function(e){__oops(String(e.reason&&e.reason.message||e.reason))});
 </script>
-<script type="module" src="./r/6/js/main.js"></script>
+<script type="module" src="./r/7/js/main.js"></script>
 </body>
 </html>

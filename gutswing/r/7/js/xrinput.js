@@ -7,7 +7,7 @@ import { gripQuat } from './ape.js';
 const LOST_AFTER = 0.25;
 
 const makeHand = (side) => ({ side, pos: new Vector3(side === 'left' ? -0.25 : 0.25, 1.1, -0.3), quat: new Quaternion(),
-  fingers: { index: 0.15, grip: 0.15, thumb: 0.15 }, connected: false, regained: false, trigger: 0, lost: 0 });
+  fingers: { index: 0.15, grip: 0.15, thumb: 0.15 }, connected: false, regained: false, trigger: 0, lost: 0, button: false }); // button: A (right) / X (left), held
 
 // The left controller's MENU button. Quest 3 reports it at 12, Quest 2 at 7 of exactly 8. On any longer list 7 is a
 // touch sensor, so it must not count. Y (5) does the same job in case a browser keeps MENU to itself.
@@ -22,6 +22,7 @@ class BaseInput {
     this.left = makeHand('left'); this.right = makeHand('right');
     this.turnAxis = 0; this.menuPressed = false; this._menuWas = true; // held since before the game started: not a press
     this.aim = { pos: new Vector3(), quat: new Quaternion(), pressed: false, ok: false }; // the pointer for menus, rig space
+    this.aimLeft = { pos: new Vector3(), quat: new Quaternion(), ok: false }; // the left controller's pointing ray (Fire Guy throws along either)
   }
   _menu(down) { this.menuPressed = down && !this._menuWas; this._menuWas = down; }
   pulse() {}
@@ -48,6 +49,7 @@ export class XRInput extends BaseInput {
     const left = this.sources.left, lp = left && !left.hand && left.gamepad; this._menu(!!lp && menuDown(lp.buttons));
     const r = this.sources.right, rp = r && r.targetRaySpace && frame.getPose(r.targetRaySpace, refSpace), A = this.aim; A.ok = !!rp;
     if (rp) { A.pos.copy(rp.transform.position); A.quat.copy(rp.transform.orientation); } A.pressed = !!(r && r.gamepad && r.gamepad.buttons[0] && r.gamepad.buttons[0].pressed);
+    const lr = left && left.targetRaySpace && frame.getPose(left.targetRaySpace, refSpace), B = this.aimLeft; B.ok = !!lr; if (lr) { B.pos.copy(lr.transform.position); B.quat.copy(lr.transform.orientation); }
     const pad = this.sources.right && this.sources.right.gamepad;
     if (pad && pad.axes.length) this.turnAxis = pad.axes.length >= 4 ? pad.axes[2] : pad.axes[0];
     return !!viewer;
@@ -57,7 +59,7 @@ export class XRInput extends BaseInput {
     const pose = space && frame.getPose(space, refSpace);
     h.regained = false;
     if (!pose) { // asleep, out of view or unpaired: leave the hand where it was
-      h.lost += dt; if (h.lost > LOST_AFTER) h.connected = false;
+      h.lost += dt; if (h.lost > LOST_AFTER) h.connected = false; h.button = false;
       return;
     }
     if (!h.connected) h.regained = true;
@@ -72,7 +74,8 @@ export class XRInput extends BaseInput {
       grip = b[1] ? Math.max(b[1].value, 0.12) : 0.12;
       thumb = b[3] && b[3].pressed ? 1 : on(3) || on(4) || on(5) || on(6) ? 0.75 : 0.1;
       h.trigger = b[0] ? b[0].value : 0;
-    }
+      h.button = !!(b[4] && b[4].pressed); // xr-standard: 4 is A or X, 5 is B or Y (Y also opens the menu)
+    } else h.button = false;
     f.index += (index - f.index) * k; f.grip += (grip - f.grip) * k; f.thumb += (thumb - f.thumb) * k;
   }
   pulse(side, strength, ms) {
@@ -143,6 +146,7 @@ export class ScreenInput extends BaseInput {
       v.add(h.pos); hand.pos.lerp(v, Math.min(1, dt * snap));
       hand.quat.copy(this._yawQ).multiply(this._rest[hand.side]);
       const curl = this.buttons[i] ? 0.8 : 0.2; hand.fingers.index = hand.fingers.grip = hand.fingers.thumb = curl;
+      hand.button = i === 1 && k.has('KeyR'); // R stands in for the right controller's A button
       hand.regained = false;
     }
     return true;
