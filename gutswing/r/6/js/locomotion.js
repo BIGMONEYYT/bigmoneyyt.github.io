@@ -225,13 +225,23 @@ function closest(p, a, b, c, out) {
 
 const PREFAB = { // values read out of the original Gorilla Rig prefab
   velocityHistorySize: 8, maxArmLength: 1.5, unStickDistance: 1, velocityLimit: 0.4,
-  maxJumpSpeed: 6.5, jumpMultiplier: 1.1, minimumRaycastDistance: 0.05,
+  maxJumpSpeed: 8.64, jumpMultiplier: 1.1, minimumRaycastDistance: 0.05, // prefab 7.2; raised 1.2x Dec 31 with the gains below
   defaultSlideFactor: 0.03, defaultPrecision: 0.995,
   headRadius: 0.15, bodyRadius: 0.15, bodyHeight: 0.5, bodyDown: 0.24, bodyBack: 0.06, gravity: 9.81,
   // m_Material is empty on both colliders: Unity's default physics material, friction 0.6 and no bounce.
   friction: 0.6,
   // ProjectSettings default, with Rigidbody.interpolation = Interpolate. Do not tie this to the frame rate.
   fixedStep: 0.02,
+  // Travel per push. The open-source code moves the body exactly as far as the planted hand; the user plays Gilla, where the
+  // same swings (3.4 steps a second, eyes 0.6 m up) carry them 1.8 times as far (floor and wall gains are tuned so the outcome matches, not the gain itself). Measured from 3D reconstructions of
+  // their own two recordings: 5.4 m/s there, 3.0 m/s here. Only motion ALONG the touched surface is stretched, so standing
+  // height is unchanged, and slow careful hands (below pushFrom) still move one to one. tools/testA/gilla_fit.mjs
+  // Dec 31: raised about 20% because the player said running and wall climbing still felt slower than Gilla
+  // (was pushGain 2.6, wallGain 1.5, maxJumpSpeed 7.2). The gain now stretches only the hand's own motion this frame,
+  // not the planted hand's pull-back, which the old way also stretched: that made the head judder (up to 11 cm
+  // backward snaps at higher gains), so lower gains now give more speed. Simulated: runs 4.85 -> 5.75 m/s,
+  // flat-wall climb 3.48 -> 4.13 m/s, no backward frames.
+  pushGain: 1.92, wallGain: 1.65, pushFrom: 0.3, pushFull: 1.0, pushCap: 8,
 };
 
 export class Locomotion {
@@ -264,9 +274,9 @@ export class Locomotion {
   _hand(side) {
     return { side, local: new Vector3(side === 'left' ? -0.25 : 0.25, 1.1, -0.25), localRotation: new Quaternion(),
       last: new Vector3(), rotation: new Quaternion(), wasTouching: false, touching: false, tracked: true,
-      velocity: new Vector3(), _prev: new Vector3(), surface: null, lastTouchTime: -1, normal: new Vector3(0, 1, 0) };
+      velocity: new Vector3(), _prev: new Vector3(), _d: new Vector3(), surface: null, lastTouchTime: -1, normal: new Vector3(0, 1, 0) };
   }
-  setInfected(on) { this.jumpMultiplier = on ? 1.3 : PREFAB.jumpMultiplier; this.maxJumpSpeed = on ? 8.5 : PREFAB.maxJumpSpeed; }
+  setInfected(on) { this.jumpMultiplier = on ? 1.3 : PREFAB.jumpMultiplier; this.maxJumpSpeed = on ? 10.8 : PREFAB.maxJumpSpeed; } // infected cap was 9, raised 1.2x with the normal one (Dec 31)
 
   // --- rig transforms -------------------------------------------------------
   _world(local, out) { return out.copy(local).applyQuaternion(this.rotation).add(this.position); }
@@ -357,7 +367,8 @@ export class Locomotion {
     } else { (this._safe ||= new Vector3()).copy(this.position); }
   }
   _trackHand(hand, dt) { // speed of the real hand, for hits, sounds and haptics
-    this._ta.subVectors(hand.local, hand._prev).multiplyScalar(1 / dt).applyQuaternion(this.rotation);
+    hand._d.subVectors(hand.local, hand._prev).applyQuaternion(this.rotation); // this frame's hand motion, for _gain
+    this._ta.copy(hand._d).multiplyScalar(1 / dt);
     hand.velocity.lerp(this._ta, 0.6); hand._prev.copy(hand.local);
   }
 
@@ -433,14 +444,14 @@ export class Locomotion {
     if (this.iterativeCollisionSphereCast(L.last, r, this._travel, p, true)) {
       const cur = this.handTarget(L, this._target);
       // Once touching, the touch point is that hand's zero until it leaves the surface.
-      itL.subVectors(L.wasTouching ? L.last : this._end, cur);
+      itL.subVectors(L.wasTouching ? L.last : this._end, cur); if (L.wasTouching) this._gain(itL, L, dt);
       this.velocity.set(0, 0, 0);
       leftHit = true; this._mark(L);
     }
     this.handTarget(R, this._travel).sub(R.last); this._travel.y -= drop;
     if (this.iterativeCollisionSphereCast(R.last, r, this._travel, p, true)) {
       const cur = this.handTarget(R, this._target);
-      itR.subVectors(R.wasTouching ? R.last : this._end, cur);
+      itR.subVectors(R.wasTouching ? R.last : this._end, cur); if (R.wasTouching) this._gain(itR, R, dt);
       this.velocity.set(0, 0, 0);
       rightHit = true; this._mark(R);
     }
@@ -482,6 +493,12 @@ export class Locomotion {
 
     leftHit = this._unstick(L, leftHit); rightHit = this._unstick(R, rightHit);
     L.wasTouching = L.touching = leftHit; R.wasTouching = R.touching = rightHit;
+  }
+  _gain(push, hand, dt) {
+    // Stretch only the hand's own motion along the surface (not the anchor's pull-back, which would feed back as judder).
+    if (this.pushGain === 1 && this.wallGain === 1) return; const n = this._surfaceNormal, t = this._td.copy(hand._d).negate(), k = t.dot(n); t.addScaledVector(n, -k); const v = t.length() / dt;
+    if (v <= this.pushFrom) return; const w = Math.min(1, (v - this.pushFrom) / (this.pushFull - this.pushFrom)), G = this.wallGain + (this.pushGain - this.wallGain) * Math.min(1, Math.max(0, n.y) * 1.4), g = Math.min(1 + (G - 1) * w, Math.max(1, this.pushCap / v));
+    push.addScaledVector(t, g - 1);
   }
   _unstick(hand, colliding) {
     if (!colliding) return false;

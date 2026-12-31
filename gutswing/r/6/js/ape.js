@@ -47,11 +47,11 @@ export function stitch(A, key, groups) {
 // ------------------------------------------------------------------ shared creature shader
 export const MAXW = 6;
 export function creatureMaterial(A, opt = {}) {
-  const U = {
+  const U = opt.U || {
     uN: { value: A.n }, uM: { value: A.m }, uTint: { value: new THREE.Color(1, 1, 1) }, uBlood: { value: 0 }, uWn: { value: 0 },
     uW: { value: Array.from({ length: MAXW }, () => new THREE.Vector4(0, 0, 0, 0)) }, uGlow: { value: opt.glow ?? 1 }, uRim: { value: opt.rim ?? 1 }, uGore: opt.palette ?? gorePalette, uFl: { value: new THREE.Vector4(0, 0, 0, 0) }
   };
-  const mat = new THREE.MeshStandardMaterial({ map: A.c, roughness: 1, metalness: 0, flatShading: true });
+  const mat = new THREE.MeshStandardMaterial({ map: opt.px ? A.px : A.c, roughness: 1, metalness: 0, flatShading: true });
   mat.userData.U = U;
   const skinned = opt.skinned !== false;
   mat.onBeforeCompile = s => {
@@ -98,7 +98,7 @@ export function creatureMaterial(A, opt = {}) {
         gWet = max(gWet, max(bl*.85, deep)); gRough = mix(gRough, .20+.10*jag, max(bl*.85,deep));
         diffuseColor.rgb *= alb;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gRough,.12,1.0);')
-      .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vSk*nt); vec3 nonPerturbedNormal = normal;')
+      .replace('#include <normal_fragment_begin>', opt.px ? 'float faceDirection = 1.0; vec3 normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); vec3 nonPerturbedNormal = normal;' : 'float faceDirection = 1.0; vec3 normal = normalize(vSk*nt); vec3 nonPerturbedNormal = normal;')
       .replace('#include <normal_fragment_maps>', '')
       .replace('#include <color_fragment>', '').replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace('fogFactor );', 'fogFactor*' + (opt.fog ?? 1).toFixed(2) + '*(1.0-.7*gGlow) );'))
       .replace('#include <opaque_fragment>', `
@@ -118,7 +118,7 @@ export function creatureMaterial(A, opt = {}) {
             outgoingLight += alb*vec3(1.0,.72,.42)*(amb*.30+.02)*gWax*(.35+.65*(1.0-nv)); }` : ''} }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'guts-creature-' + skinned + (opt.fog ?? 1) + (opt.wax ? 'w' : '');
+  mat.customProgramCacheKey = () => 'guts-creature-' + skinned + (opt.fog ?? 1) + (opt.wax ? 'w' : '') + (opt.px ? 'p' : '');
   return mat;
 }
 /** Shared blood colours (gore.js swaps them for goo mode): light, dark, deep. */
@@ -178,7 +178,8 @@ export function gripQuat(out, side, fingers, palmNormal) {
 
 // ------------------------------------------------------------------ assets
 let CLEAN = null, ROT = null, loading = null;
-export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot')]).then(([a, b]) => { CLEAN = prep(a); ROT = prep(b); }); }
+const loadPx = n => loadTex(n, true).then(t => { t.magFilter = THREE.NearestFilter; return t; });
+export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot'), loadPx('ape_px_c.webp'), loadPx('rot_px_c.webp')]).then(([a, b, pa, pb]) => { CLEAN = prep(a); ROT = prep(b); CLEAN.px = pa; ROT.px = pb; }); }
 export function prep(A) {
   const h = A.head, I = {}; h.bones.forEach((b, i) => I[b] = i); A.I = I; A.J = h.joints.map(j => new V3().fromArray(j)); A.fn = Object.keys(h.fing);
   A.pivot = h.pivot ? new V3().fromArray(h.pivot) : new V3();
@@ -199,13 +200,28 @@ export function prep(A) {
 }
 const CURL = { i: [1.22, 1.55, 1.02], m: [1.28, 1.55, 1.02], t: [.62, .78, .85], r: [1.30, 1.55, 1.02] };
 
-function geometryFor(A, st, lod) {
+function geometryFor(A, st, lod, px) {
+  if (px) return pxGeometry(A, st, lod);
   const g = []; if (!st.local) lod = Math.max(lod, 0); const s = String(lod);
   if (!st.local && !st.sev.left && !st.sev.right && A.a['full' + s]) return stitch(A, 'full' + s, ['full' + s]);
   if (st.local) g.push('cap' + s); else g.push('core' + s, 'head' + s); g.push('ext' + s, (st.sev.right ? 'clawR' : 'armR') + s, (st.sev.left ? 'clawL' : 'armL') + s); return stitch(A, g.join('|'), g);
 }
 
-const APE_DEF = { name: 'ape', assets: () => [CLEAN, ROT], mats: [{}, { glow: 1.5, rim: 1.3 }] };
+// Low-poly "pixel" hands and arms (Dec 31, from the user's picture): the arms draw as their own group with
+// flat facets and a crisp, small texture that has the finger creases painted in. Body and head are unchanged.
+// group 0 = body (normal material), group 1 = arms (pixel material). Severed arms keep the normal look.
+function pxGeometry(A, st, lod) {
+  const s = String(lod), sa = st.local || lod === 0 ? '1' : '2', body = [], arms = [];   // arms: LOD1 up close, LOD2 further out
+  if (st.local) body.push('cap' + s); else body.push('core' + s, 'head' + s); body.push('ext' + s);
+  for (const [side, k] of [['right', 'R'], ['left', 'L']]) (st.sev[side] ? body : arms).push((st.sev[side] ? 'claw' : 'arm') + k + (st.sev[side] ? s : sa));
+  const key = 'px:' + body.join('|') + '/' + arms.join('|'); let g = A.geos.get(key); if (g) return g;
+  const all = body.concat(arms); let n = 0; for (const k of all) n += A.a[k].length;
+  const ix = new Uint16Array(n); let nb = 0; n = 0; for (const k of all) { ix.set(A.a[k], n); n += A.a[k].length; if (body.includes(k)) nb = n; }
+  g = new THREE.BufferGeometry(); for (const k in A.at) g.setAttribute(k, A.at[k]); g.setIndex(new THREE.BufferAttribute(ix, 1));
+  g.addGroup(0, nb, 0); g.addGroup(nb, n - nb, 1);
+  g.boundingSphere = new THREE.Sphere(new V3(), 3); A.geos.set(key, g); return g;
+}
+const APE_DEF = { name: 'ape', assets: () => [CLEAN, ROT], mats: [{}, { glow: 1.5, rim: 1.3 }], px: true };
 export function createApe({ color = 0x8a4b22, local = false } = {}) {
   if (!CLEAN) throw new Error('await loadApe() first');
   return createBody(APE_DEF, { color, local });
@@ -215,10 +231,12 @@ export function createBody(def, { color, local = false } = {}) {
   const [CLEAN, ROT] = def.assets(), group = new THREE.Group(); group.name = def.name;
   const rig = makeRig(CLEAN.head.bones.length), M = rig.M, curlMax = def.curl || CURL, fnames = CLEAN.fn, lk = def.lod || 1;
   const mats = [creatureMaterial(CLEAN, def.mats[0])]; if (ROT) mats.push(creatureMaterial(ROT, def.mats[1]));
+  const px = !!(def.px && CLEAN.px), pxm = px ? mats.map((m, i) => creatureMaterial(i ? ROT : CLEAN, { ...def.mats[i], px: true, U: m.userData.U })) : null;
+  const matFor = i => px ? [mats[i], pxm[i]] : mats[i];
   const st = { local, infected: false, sev: { left: false, right: false }, lod: local ? 0 : 1, want: local ? 0 : 1, wi: 0, wn: 0, mouth: 0, gape: 0, lift: 0, t: Math.random() * 10, init: false };
-  let A = CLEAN, mesh = skinnedMesh(geometryFor(A, st, st.lod), mats[0], rig); group.add(mesh);
+  let A = CLEAN, mesh = skinnedMesh(geometryFor(A, st, st.lod, px), matFor(0), rig); group.add(mesh);
   mesh.onBeforeRender = (r, s, cam) => { if (st.local) return; const e = cam.matrixWorld.elements, c = mesh.boundingSphere.center, d = Math.hypot(e[12] - c.x, e[13] - c.y, e[14] - c.z), l = st.lod; st.want = d < (l === 0 ? 1.7 : 1.4) * lk ? 0 : d < (l === 2 ? 8 : 9) * (1 + (lk - 1) * .3) ? 1 : 2; };
-  const refresh = () => { A = st.infected ? ROT : CLEAN; mesh.geometry = geometryFor(A, st, st.lod); mesh.material = mats[st.infected ? 1 : 0]; };
+  const refresh = () => { A = st.infected ? ROT : CLEAN; mesh.geometry = geometryFor(A, st, st.lod, px); mesh.material = matFor(st.infected ? 1 : 0); };
   const tint = new THREE.Color();
   const Qb = new Q4(), Qc = new Q4(), Qh = new Q4(), Qhip = new Q4(), headP = new V3(), lastP = new V3(), vel = new V3(), sway = new V3(), swayV = new V3(), neckW = new V3(), B0 = new V3(), lean = new V3();
   let yaw = 0;
@@ -227,6 +245,8 @@ export function createBody(def, { color, local = false } = {}) {
   let gnd = HANG, floorY = -1e9, crouch = 0, plant = 0;
   const arms = { left: mkArm('left'), right: mkArm('right') };
 
+  // Arms are kept almost straight: they get shorter or longer with the reach instead of folding at the elbow.
+  const ARM = { straight: .985, min: .42, slim: .86 };
   function solveArm(ar, rawP, rawQ, fingers, dt, contactN) {
     const K = ar.side === 'left' ? A.L : A.R, sg = K.s, b = K.b, P = ar.last;
     if (Number.isFinite(rawP.x + rawP.y + rawP.z)) P.copy(rawP);
@@ -253,7 +273,7 @@ export function createBody(def, { color, local = false } = {}) {
     for (let pass = 0; pass < 2; pass++) {
       W.copy(K.palmFromW).applyQuaternion(Qhand).negate().add(P);
       const d = _d.copy(W).sub(S); let L = d.length(); if (L < 1e-4) { d.set(sg * .3, -1, 0).applyQuaternion(Qc); L = 1e-4; } d.normalize();
-      const full = K.LU + K.LA; k = Math.max(1, L / (full * .996)); const lu = K.LU * k, la = K.LA * k, Lc = Math.max(L, Math.abs(lu - la) + .06);
+      const full = K.LU + K.LA; k = Math.max(ARM.min, L / (full * ARM.straight)); const lu = K.LU * k, la = K.LA * k, Lc = Math.max(L, Math.abs(lu - la) + .06);
       if (pass === 0) {
         const upness = clamp(_e.copy(UP).applyQuaternion(Qc).dot(d), -1, 1), hu = sstep(-.1, .9, upness);
         pole.set(sg * (.55 + .35 * hu), -.85 + .25 * hu, .42 - .62 * hu); if (crouch > 0) { _e.set(sg * 1.0, .38, .40); pole.lerp(_e, crouch * (1 - hu)); pole.applyQuaternion(Qb); } else pole.applyQuaternion(Qc);
@@ -282,15 +302,16 @@ export function createBody(def, { color, local = false } = {}) {
     const Qu = _q; pairQuat(Qu, K.U, K.n, Uw, n);
     _e.copy(K.U).applyQuaternion(Qcl); const Qsw = _qs.setFromUnitVectors(_e, Uw).multiply(Qcl);
     _qt.copy(Qsw).invert().multiply(Qu); ar.tu = near(twistOf(_qt, K.U), ar.tu);
-    const g = ar.grow, gr = g === 1 ? 1 : g;
-    _qt.setFromAxisAngle(K.U, ar.tu * .30); _qr.copy(Qsw).multiply(_qt); boneMat(M[b.upper], S, _qr, K.S, K.U, k);
-    _qt.setFromAxisAngle(K.U, ar.tu * .82); _qr.copy(Qsw).multiply(_qt); boneMat(M[b.upper2], S, _qr, K.S, K.U, k, gr);
+    const g = ar.grow, gr = g === 1 ? 1 : g, slim = clamp(Math.pow(Math.min(ar.stretch, 1), .75), .5, 1) * ARM.slim; // a shortened arm gets thinner as well, not fatter
+    _qt.copy(Qf).invert().multiply(Qhand); const T0 = (() => { const t = near(twistOf(_qt, K.A), ar.tf); if (Math.abs(t - ar.tf) > 3) ar.slack += ar.tf - t; ar.tf = t; ar.slack -= Math.sign(ar.slack) * Math.min(Math.abs(ar.slack), 22 * dt); return ar.tf + ar.slack; })();
+    _qt.setFromAxisAngle(K.U, ar.tu * .30 + T0 * .10); _qr.copy(Qsw).multiply(_qt); boneMat(M[b.upper], S, _qr, K.S, K.U, k);
+    _qt.setFromAxisAngle(K.U, ar.tu * .82 + T0 * .30); _qr.copy(Qsw).multiply(_qt); boneMat(M[b.upper2], S, _qr, K.S, K.U, k, gr * (1 + (slim - 1) * .7));
     // ---- forearm twist
-    _qt.copy(Qf).invert().multiply(Qhand); { const t = near(twistOf(_qt, K.A), ar.tf); if (Math.abs(t - ar.tf) > 3) ar.slack += ar.tf - t; ar.tf = t; ar.slack -= Math.sign(ar.slack) * Math.min(Math.abs(ar.slack), 22 * dt); } ar.bend = Math.acos(clamp(F.dot(Aw), -1, 1));
+    ar.bend = Math.acos(clamp(F.dot(Aw), -1, 1));
     const ka = ar.ka;
-    _qt.setFromAxisAngle(K.A, (ar.tf + ar.slack) * .12); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore], E, _qr, K.E, K.A, ka, gr);
-    _qt.setFromAxisAngle(K.A, (ar.tf + ar.slack) * .52); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore2], E, _qr, K.E, K.A, ka, gr);
-    _qt.setFromAxisAngle(K.A, (ar.tf + ar.slack) * .88); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr);
+    _qt.setFromAxisAngle(K.A, T0 * .48); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
+    _qt.setFromAxisAngle(K.A, T0 * .70); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore2], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
+    _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75));
     boneMat(M[b.hand], P, Qhand, K.palm, K.F, gr, gr);
     // ---- fingers
     const flat = plant * .14 * (1 - sstep(.07, .16, P.y - floorY)); const fi = fingers, cu = ar.curl, a = damp(26, dt), cl = st.sev[ar.side] ? .45 : 1;
@@ -322,7 +343,7 @@ export function createBody(def, { color, local = false } = {}) {
     fingertip(side, out) { const o = side === 'left' ? A.L : A.R, f = o.fing.i; return out.copy(f.p[3]).applyMatrix4(M[f.b[2]]); },
     update(dt, pose) {
       dt = clamp(Number.isFinite(dt) ? dt : .014, 0, .1); st.t += dt;
-      if (st.want !== st.lod && !st.local) { st.lod = st.want; mesh.geometry = geometryFor(A, st, st.lod); }
+      if (st.want !== st.lod && !st.local) { st.lod = st.want; mesh.geometry = geometryFor(A, st, st.lod, px); }
       const hp = pose.head.pos; if (Number.isFinite(hp.x + hp.y + hp.z)) headP.copy(hp);
       Qh.copy(pose.head.quat); if (!(Qh.lengthSq() > 1e-6)) Qh.set(0, 0, 0, 1); Qh.normalize();
       // ---- body heading: flattened gaze (safe when looking straight up or down), with a dead zone and lag
@@ -377,7 +398,7 @@ export function createBody(def, { color, local = false } = {}) {
     /** world position of body landmarks for gore bursts: 'chest' | 'hips' | 'head' | 'shoulderL/R' | 'elbowL/R' */
     point(name, out = new V3()) { if (name === 'head') return out.copy(headP); if (name.startsWith('elbow')) return out.copy(arms[name.endsWith('L') ? 'left' : 'right'].elbow); if (name.startsWith('shoulder')) return out.copy(arms[name.endsWith('L') ? 'left' : 'right'].sh); return out.copy(A.J[A.I[name]] || A.J[A.I.chest]).applyMatrix4(M[A.I[name] ?? A.I.chest]); },
     setVisible(b) { group.visible = !!b; },
-    dispose() { group.removeFromParent(); mats.forEach(m => m.dispose()); rig.skel.dispose(); }
+    dispose() { group.removeFromParent(); mats.forEach(m => m.dispose()); if (pxm) pxm.forEach(m => m.dispose()); rig.skel.dispose(); }
   };
   Object.defineProperty(api, 'color', { get: () => tint.getHex() });
   api.setColor(color ?? def.color ?? 0x8a4b22); return api;

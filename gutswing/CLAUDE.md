@@ -11,3 +11,5 @@
 - Monsters (monster-list.js, monster.js) are pose-driven like apes. NPC monsters live only in the maps, never in the Stump; none exist while a player is the monster; Casual has no ape bots. Nothing in the game has legs (user's rule).
 - After any world rebuild run tools/testC/mouth.mjs and leak.mjs (a hole once opened by the ward tunnel).
 - Audio nodes must use ctx.sampleRate (Quest is 48000 Hz). tools/testA/audio_vr.py checks this.
+- Hands (r/6 on): ape arms draw as a second material group (pxGeometry in ape.js) with flat facets and a crisp 512 texture, assets/ape_px_c.webp and rot_px_c.webp (ape_c with the finger crease stripes painted in), to match the user's Dec 31 reference picture. Body and head keep the normal-mapped look. Monsters are unchanged.
+- Movement (r/6 on): user said running and climbing felt slower than Gilla, so speed was raised about 20% (pushGain 1.92, wallGain 1.65, maxJumpSpeed 8.64, infected 10.8; _gain now stretches only the hand's own motion). The "don't retune" note above is about the ported Player.cs core, not these gains.
