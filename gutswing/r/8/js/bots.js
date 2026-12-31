@@ -232,15 +232,15 @@ export class Bot {
 
   _launch(next) { // push off: hands stay planted while the body swings from arriving to leaving
     const leg = this.graph.leg(this.node, next); this.next = next;
-    this.legT = Math.max(0.2, leg.time / Math.min(1.4, this.speed * this.boost));
+    this.legT = Math.max(0.2, leg.time / Math.min(this.legCap || 1.4, this.speed * this.boost)); // legCap/jumpCap/pushK: hunting monsters only (bots leave them unset)
     const B = this.graph.perch[next]; let T = this.legT;
     if (T !== leg.time && !this.graph.arcClear(this.pos, B, T, 0.13)) T = this.legT = leg.time;
     this.v1.set((B.x - this.pos.x) / T, (B.y - this.pos.y) / T + 0.5 * G * T, (B.z - this.pos.z) / T);
     // Same take-off limits as a player: 6.5 m/s, or 8.5 when infected or IT (legs were planned at up to 7.6).
-    const cap = this.boost > 1 ? 8.5 : 6.5; if (this.v1.length() > cap && T < leg.time) { T = this.legT = leg.time; this.v1.set((B.x - this.pos.x) / T, (B.y - this.pos.y) / T + 0.5 * G * T, (B.z - this.pos.z) / T); }
+    const cap = this.jumpCap || (this.boost > 1 ? 8.5 : 6.5); if (this.v1.length() > cap && T < leg.time) { T = this.legT = leg.time; this.v1.set((B.x - this.pos.x) / T, (B.y - this.pos.y) / T + 0.5 * G * T, (B.z - this.pos.z) / T); }
     this.a.copy(this.pos); this.v0.copy(this.vel);
     const n = this.graph.nodes[this.node].n, still = this.vel.lengthSq() < 0.3;
-    this.T = still ? rand(0.2, 0.3) : rand(0.12, 0.17);
+    this.T = (still ? rand(0.2, 0.3) : rand(0.12, 0.17)) * (this.pushK || 1);
     // Drift with the motion a little rather than stopping dead over the hands.
     this.b.copy(this.pos).addScaledVector(_a.copy(this.v0).add(this.v1).setY(0), this.T * 0.22);
     if (still) this.v0.copy(n).multiplyScalar(-1.2); // crouch first
@@ -384,20 +384,38 @@ const TEMPER = { // sight and hearing in metres, seconds of wind-up, how likely 
   knucklewright: { skill: 0.6, nerve: 0.95, climber: 0.3, sight: 17, hearing: 9, stalker: 0.15, windUp: 0.72, chase: 1.2 },
   tallow: { skill: 0.66, nerve: 0.45, climber: 0.55, sight: 15, hearing: 11, stalker: 0.5, windUp: 0.62, chase: 1.14 },
 };
+// CASUAL map monsters hunt like Gilla's: a glance and a scream, then straight at you, to where it last saw or heard you,
+// and on to the next ape after a short feed. gait: leg speed (bots run at about 1); legCap/jumpCap: how far past a bot's
+// limits it may go; push: how long it crouches before each leap (x a bot's); haul: seconds it hangs before each climb up
+// (heavier = slower up a tree); spot: seconds of looking + scream before the first chase; grab: chance a close swing is a
+// grab rather than a blow; reach: m/s of the grabbing hand; lunge: tell before a jump at you; pounce: seconds between jumps.
+export const HUNT = {
+  choirmaw: { gait: 1.78, roam: 1.1, legCap: 1.9, jumpCap: 9, push: 0.6, haul: 0.3, sight: 30, hearing: 18, spot: 0.4, grab: 0.8, reach: 7.5, lunge: 0.24, pounce: [1.1, 1.9], patience: [40, 55] },
+  knucklewright: { gait: 1.68, roam: 0.95, legCap: 1.75, jumpCap: 8.6, push: 0.8, haul: 0.75, sight: 26, hearing: 15, spot: 0.55, grab: 0.55, reach: 6.5, lunge: 0.32, pounce: [2, 3], patience: [35, 50] },
+  tallow: { gait: 1.58, roam: 1.0, legCap: 1.68, jumpCap: 8.6, push: 0.7, haul: 0.45, sight: 28, hearing: 16, spot: 0.45, grab: 0.65, reach: 7, lunge: 0.28, pounce: [1.5, 2.5], patience: [35, 50] },
+  scent: [3, 5], lost: 1.6, search: 11, again: 14, feed: [1.2, 2], taste: 0.35, room: 0.55, freed: 0.8, tired: 5,
+};
 export class MonsterNPC extends Bot {
   constructor(graph, info, area) {
     const T = TEMPER[info.id] || TEMPER.tallow, j = () => rand(0.9, 1.1); super(graph, info.name, info.color, T);
     this.mk = info.id; this.npc = true; this.homeArea = this.goal.area = area; this.awake = false; this.toughness = 3; this.temper = T;
     this.sight = T.sight * j(); this.hearing = T.hearing * j(); this.keenness = 0.15; this.stalker = T.stalker * j(); this.windUp = T.windUp * j(); this.swing = 1.1; this.rest = [1.0, 1.9];
     this.react = rand(0.26, 0.36); this.patience = rand(18, 34); this.gait = T.chase * j(); this.pose.mouth = 0; this.pose.state = 0; this.shy = new Vector3(); const kept = this.ban; this.calm();
-    this.ban = (i) => kept(i) || (this.mood === 'chase' && this.prey !== null && this.graph.perch[i].distanceToSquared(this.prey.pos) < 0.8); // arm's length, never on top of you
+    this.ban = (i) => kept(i) || (!this.hunter && this.mood === 'chase' && this.prey !== null && this.graph.perch[i].distanceToSquared(this.prey.pos) < 0.8); // arm's length, never on top of you (a hunter comes right up to grab)
+  }
+  // CASUAL hunter (modes.js calls this for the map monsters). Rot's monster stays the old stalker (starve()).
+  hunt() {
+    const H = this.hunt0 = HUNT[this.mk] || HUNT.tallow, j = () => rand(0.95, 1.05); this.hunter = true;
+    this.sight = H.sight * j(); this.hearing = this.ears = H.hearing * j(); this.keenness = -0.4; this.react = rand(0.16, 0.24); this.gait = H.gait * j(); this.legCap = H.legCap; this.jumpCap = H.jumpCap; this.pushK = H.push;
+    this.skill = Math.max(this.skill, 0.88); this.swing = 1.6; this.windUp *= 0.7; this.rest = [0.55, 1.05]; this.patience = rand(H.patience[0], H.patience[1]); this.calm();
   }
   starve() { this.patience = 1e9; this.windUp *= 0.72; this.gait *= 1.12; this.sight = 24; this.hearing = 14; this.rest = [0.7, 1.3]; this.stalker *= 0.6; this.relentless = true; } // the one that hunts in Rot never tires
-  calm() { this.mood = 'roam'; this.moodT = 0; this.prey = null; this.eyeing = 0; this.chased = 0; this.lunge = 0; this.stun = 0; this.linger = 0.4; this.screamCool = 0; }
+  calm() { this.mood = 'roam'; this.moodT = 0; this.prey = null; this.eyeing = 0; this.chased = 0; this.lunge = 0; this.stun = 0; this.linger = 0.4; this.screamCool = 0; this.holding = null; this.lastSaw = -99; this.lastPos = this.lastPos || new Vector3(); this.hops = 0; this.hauledAt = -9; for (const h of [this.hands.left, this.hands.right]) h.grip = false; }
   feel(mood) { if (this.mood !== mood) { this.mood = mood; this.moodT = 0; } }
   flinch() { this.stun = 1.1; this.lunge = 0; for (const h of [this.hands.left, this.hands.right]) h.strike = 0; }
   // Several times a second. `prey` tests a fighter; `lure()` names a node worth looking at; `say(what)` is heard by everyone.
   think(dt, pick, go, lure, say) {
+    if (this.hunter) return this._hunt(dt, pick, go, lure, say);
     this.moodT += dt; this.screamCool -= dt; this.look = null; this.goal.avoid = null; if (this.stun > 0) { this.stun -= dt; this.setGoal('hold'); return; }
     const m = pick(), roam = () => { this.speed = 0.74; this.linger = 0.4; const n = lure(); if (n >= 0) this.setGoal('goto', null, n); else if (this.goal.type !== 'goto' || this.node === this.goal.node || this.moodT > 14) this.setGoal('wander'); };
     if (this.mood === 'feed') { this.setGoal('hold'); if (this.moodT > this.full) { this.feel('roam'); this.sulk = this.now + this.after; } return; }
@@ -423,6 +441,7 @@ export class MonsterNPC extends Bot {
   }
   // Every step. Arms and jaw.
   act(dt, clear, say) {
+    if (this.hunter) return this._actHunt(dt, clear, say);
     const busy = this.hands.left.strike > 0 || this.hands.right.strike > 0, m = this.mood === 'chase' && this.stun <= 0 && this.prey ? this.knows(this.prey.id) : null;
     for (const h of [this.hands.left, this.hands.right]) if (h.strike > this.swing / (h.strikeSpeed || 6) + (this.relentless ? 0 : 0.13) && m) h.strikeAt.copy(m.pos).addScaledVector(m.vel, this.relentless ? 0.16 : 0.08).setY(m.pos.y - 0.12); // aims until just before it lets go
     { // elbow room: lean back from whoever is right in front, so nobody ends up looking at the inside of its mouth
@@ -437,5 +456,90 @@ export class MonsterNPC extends Bot {
     }
     const open = this.stun > 0 ? 0.8 : this.mood === 'rouse' ? 1 : busy || this.lunge > 0 ? 0.95 : this.mood === 'feed' ? 0.4 + 0.4 * Math.sin(this.t * 9) : this.mood === 'chase' ? 0.3 + 0.12 * Math.sin(this.now * 7) : 0.04;
     this.pose.mouth += (open - this.pose.mouth) * Math.min(1, dt * 9); this.pose.state = this.mood === 'chase' || this.mood === 'rouse' ? 2 : this.mood === 'stalk' ? 1 : 0;
+  }
+
+  // ---- the CASUAL hunter ------------------------------------------------------------------------------------------
+  // Moods: roam (follows its nose to the nearest ape in its map), spot (a glance and a scream), chase, search (the last
+  // place it saw or heard you, then a few hops around it), hold (an ape in its fist), feed (short), tired (gave up a while).
+  _hunt(dt, pick, go, lure, say) {
+    const H = this.hunt0, A = HUNT; this.moodT += dt; this.screamCool -= dt; this.look = null; this.goal.avoid = null;
+    if (this.holding) { this.setGoal('hold'); this.look = this.holding.v.pos; return; }
+    if (this.stun > 0) { this.stun -= dt; this.setGoal('hold'); return; }
+    if (this.mood === 'feed') { this.setGoal('hold'); if (this.moodT > this.full) this.feel('roam'); return; }
+    if (this.mood !== 'chase') this.hearing = this.ears; const m = pick(), fresh = m && m.visible, heard = m && !m.visible && this.now - m.t < 0.35, roam = () => {
+      this.speed = H.roam; this.linger = 0.05; const n = lure(); if (n >= 0) this.setGoal('goto', null, n); else if (this.goal.type !== 'goto' || this.node === this.goal.node || this.moodT > 10) this.setGoal('wander');
+    };
+    const seek = (p) => { this.lastPos.copy(p); this.feel('search'); this.hops = 0; this.searchT = 0; this._seek(p, 5); };
+    if (fresh) { this.prey = m.e; this.lastSaw = this.now; this.lastPos.copy(m.pos).addScaledVector(m.vel, 0.5); }
+    if (this.mood === 'tired') { if (this.moodT > A.tired || (fresh && m.dist < 4)) this.feel(fresh ? 'chase' : 'roam'); else { roam(); this.speed = H.roam * 0.8; return; } }
+    if (this.mood === 'roam' || this.mood === 'search') {
+      if (fresh) { // it has you. A known face (lost a moment ago) gets no second look
+        if (this.now - (this.huntedAt ?? -99) < A.again) { this.feel('chase'); say('tell'); } else { this.feel('spot'); this.spotFor = H.spot * rand(0.85, 1.15); }
+      } else if (heard && (this.mood === 'roam' || m.pos.distanceTo(this.lastPos) > 2.5)) { seek(m.pos); return; }
+      else if (this.mood === 'search') { this._searching(dt, H); if (this.mood === 'search') return; }
+      if (this.mood === 'roam') { roam(); return; }
+    }
+    if (this.mood === 'spot') { // a glance and a scream, well under a second
+      if (this.moodT <= dt + 1e-6 && this.screamCool <= 0) { this.screamCool = 6; say('scream'); }
+      this.setGoal('hold'); this.look = m ? m.pos : this.lastPos; if (this.moodT >= this.spotFor) { if (m) { this.feel('chase'); this.chased = 0; } else seek(this.lastPos); } return;
+    }
+    // chase: straight at you, at full stride, until it loses you (then it searches) or runs out of patience
+    if (!m || this.now - m.t > A.lost) { seek(this.lastPos); return; }
+    this.prey = m.e; this.huntedAt = this.now; this.chased += dt; this.speed = this.second ? this.hunt0.roam : this.gait; this.linger = 0; this.hearing = this.ears * 1.35; // second: another one is already closer to you (modes.js), so this one comes on slower
+    if (this.chased > this.patience) { this.chased = 0; this.feel('tired'); this.huntedAt = -99; return; }
+    go(m); if (m.visible && m.dist < 6) this.look = m.pos;
+  }
+  _seek(p, r) { const gr = this.graph, n = gr.nearest(p, r, false, (i) => !this.ban(i) && gr.comp[i] === gr.comp[this.node]); if (n >= 0 && n !== this.node) { this.setGoal('goto', null, n); return true; } return false; }
+  _searching(dt, H) { // run to the spot, then cast about it
+    this.searchT += dt; this.speed = this.gait * 0.92; this.linger = 0; this.look = null;
+    if (this.searchT > HUNT.search) { this.feel('roam'); return; }
+    const there = this.goal.type !== 'goto' || (this.node === this.goal.node && this.state === 'perch');
+    if (there) { if (this.hops++ > 3 || !this._seek(_d.copy(this.lastPos).add(_e.set(rand(-6, 6), 0, rand(-6, 6))), 4)) { if (this.hops > 4) this.feel('roam'); else this.setGoal('hold'); } }
+  }
+  // modes.js: an ape is in that fist now / not any more (why: 'kill' | 'struggle' | 'gone')
+  grabbed(side, v) { const h = this.hands[side]; this.holding = { side, v }; h.strike = 0; h.grip = false; this.lunge = 0; this.route.length = 0; this.setGoal('hold'); this.feel('hold'); }
+  letGo(why) {
+    if (!this.holding) return; this.holding = null;
+    if (why === 'kill') this.fed();
+    else if (why === 'struggle') { this.feel('chase'); this.stun = HUNT.freed; this.huntedAt = this.now; }
+    else this.feel('roam');
+  }
+  fed() { this.feel('feed'); this.full = rand(HUNT.feed[0], HUNT.feed[1]); this.huntedAt = -99; this.chased = 0; } // a kill: a short feed, then the next ape
+  tasted() { this.feel('feed'); this.full = HUNT.taste; this.huntedAt = this.now; } // took an arm: a moment, then on again
+  annoyed(by) { if (this.holding || this.mood === 'feed') return; this.prey = by; this.lastSaw = this.huntedAt = this.now; this.lastPos.copy(by.pos); if (this.mood !== 'chase') this.feel('chase'); } // a punch only tells it where you are
+  reach(point, speed, wind = 0.07) { // a grabbing hand: fingers open, homing on the body until the fist closes (wind: held back that long first)
+    const h = this.hands.left.cool <= 0 && (this.hands.right.cool > 0 || Math.random() < 0.5) ? this.hands.left : this.hands.right;
+    if (h.cool > 0 || h.strike > 0) return null;
+    h.strikeLen = h.strike = wind + this.swing / speed; h.high = false; h.grip = true; h.strikeSpeed = speed; h.strikeAt.copy(point); h.cool = h.strikeLen + rand(0.45, 0.8); h.planted = false; h.from.copy(h.pos).sub(this.pos); return h;
+  }
+  _launch(next) { // a hunter hauls itself up before each climb: the heavier, the longer
+    const up = this.graph.perch[next].y - this.pos.y;
+    if (this.hunter && up > 0.8 && this.hunt0.haul > 0 && this.now - this.hauledAt > 0.6) { this.hauledAt = this.now; this.route.unshift(next); this.state = 'perch'; this.t = 0; this.wait = this.hunt0.haul * Math.min(2, up / 1.5); return; }
+    super._launch(next);
+  }
+  _hands(dt) {
+    super._hands(dt); if (!this.hunter) return; const F = this.pose.fingers;
+    for (const h of [this.hands.left, this.hands.right]) { if (h.grip && h.strike <= 0) h.grip = false; F[h.side].grip = h.grip ? 0.15 : 0.2; }
+    const H = this.holding; if (!H) return; // the fist with an ape in it comes up in front of the jaw, and shakes
+    const h = this.hands[H.side], fwd = _a.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); h.strike = 0; h.planted = false; F[H.side].grip = 1;
+    _c.copy(this.pos).addScaledVector(fwd, 0.62); _c.y -= 0.32; _c.x += Math.sin(this.now * 23) * 0.04; _c.y += Math.sin(this.now * 17) * 0.05;
+    h.pos.lerp(_c, Math.min(1, dt * 12)); h.vel.set(0, 0, 0); h.from.copy(h.pos).sub(this.pos);
+  }
+  _actHunt(dt, clear, say) {
+    if (this.state === 'perch') this.dive = false; // a leap at you ends in open hands (dive), a fist, or nothing
+    const H = this.hunt0, L = this.hands.left, R = this.hands.right, busy = L.strike > 0 || R.strike > 0, m = this.mood === 'chase' && this.stun <= 0 && this.prey && !this.holding ? this.knows(this.prey.id) : null;
+    for (const h of [L, R]) if (h.strike > 0 && m && (h.grip || h.strike > this.swing / (h.strikeSpeed || 6) + 0.06)) h.strikeAt.copy(m.pos).addScaledVector(m.vel, h.grip ? 0.06 : 0.12).setY(m.pos.y - (h.grip ? 0.22 : 0.12)); // a fist aims until it lets go; a grab homes all the way
+    { // a little elbow room, so the jaw is not in your face, but close enough to take hold
+      let push = 0; const p = this.prey; if (p && !p.dead && !this.holding) { _a.subVectors(this.pos, p.pos).setY(0); const l = _a.length(); if (l < HUNT.room && Math.abs(this.pos.y - p.pos.y) < 0.9) { push = HUNT.room - l; if (l < 0.05) _a.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); else _a.multiplyScalar(1 / l); } }
+      if (push > 0) { _b.copy(this.shy).addScaledVector(_a, Math.min(push, dt * 4)); if (_b.length() > 0.6) _b.setLength(0.6); _e.copy(this.pos).addScaledVector(_a, 0.25); if (this.graph.clear(this.pos, _e, 0.15)) this.shy.copy(_b); } else this.shy.multiplyScalar(Math.exp(-dt * 2.5));
+    }
+    if (m && m.visible && !busy && !this.holding) {
+      const d = m.pos.distanceTo(this.pos);
+      if (this.lunge > 0) { this.brace = 0.1; if ((this.lunge -= dt) <= 0 && this.state === 'perch' && d < 4.8) { _e.subVectors(this.pos, m.pos).setY(0).normalize().multiplyScalar(0.55).add(m.pos); this.pounce(_e, m.vel); this.pounceCool = rand(H.pounce[0], H.pounce[1]); this.dive = Math.random() < H.grab + 0.15; if (!this.dive) this.strikeAt(_a.copy(m.pos).setY(m.pos.y - 0.12), 6.6, 0.22); else this.strikeAt(_a.copy(m.pos).setY(m.pos.y - 0.12), 6.6, 0.22); } }
+      else if (d < 1.5 && L.cool <= 0 && R.cool <= 0) { const grab = this.dive || Math.random() < H.grab; this.dive = false; if (grab) { if (this.reach(_a.copy(m.pos).setY(m.pos.y - 0.22), H.reach)) this.brace = 0.15; } else if (this.strikeAt(_a.copy(m.pos).setY(m.pos.y - 0.12), 6.8)) { this.brace = this.windUp * 0.6; say('tell'); } }
+      else if (d >= 1.5 && d < 4.4 && this.pounceCool <= 0 && (this.state === 'perch' || this.state === 'push') && clear(m.pos)) { this.lunge = H.lunge; this.brace = H.lunge; say('tell'); }
+    }
+    const mood = this.mood, open = this.holding ? 0.85 + 0.15 * Math.sin(this.now * 14) : this.stun > 0 ? 0.8 : mood === 'spot' ? 1 : busy || this.lunge > 0 ? 0.95 : mood === 'feed' ? 0.4 + 0.4 * Math.sin(this.t * 9) : mood === 'chase' ? 0.3 + 0.12 * Math.sin(this.now * 7) : mood === 'search' ? 0.15 : 0.04;
+    this.pose.mouth += (open - this.pose.mouth) * Math.min(1, dt * 9); this.pose.state = mood === 'chase' || mood === 'spot' || mood === 'hold' ? 2 : mood === 'search' ? 1 : 0;
   }
 }

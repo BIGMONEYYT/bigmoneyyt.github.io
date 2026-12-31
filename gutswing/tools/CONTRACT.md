@@ -133,3 +133,28 @@ A (LINK + VOICE): index.html, js/main.js, js/net.js, js/voice.js, js/terminal.js
 B (MONSTERS + GORE + FX): js/monster-list.js, js/monster.js, js/monsterfx.js, js/gore.js, js/ape.js, js/audio.js (sounds only; keep context()/voiceBus()), assets/*, tools/chars/*.
 C (ROUNDS + LEVELS + MENU): js/modes.js, js/menu.js, js/progress.js, js/bots.js, js/xrinput.js, js/settings.js, minimal hook in js/locomotion.js for being held (no tuning changes).
 If you need something in a file you don't own, write it in your report as an exact patch; the lead applies it. Don't edit it yourself.
+
+# UPDATE 8 (user request, 2026-12-31 evening). THIS SECTION OVERRIDES EVERYTHING ABOVE
+Work ONLY in /home/claude/bigmoneyyt.github.io/gutswing/r/8/ (a copy of live r/7; net VERSION already bumped to 4) and your own tests in /home/claude/gutswing-tools/test8/<H|X|F>/. r/7 is LIVE: never touch it, nor index.html. Never run git. No browser exists: test with node (copy and adapt the r/7 harness in /home/claude/gutswing-tools/test7/C/: real world collider, nav graph, HostSim, ClientView and an in-memory JSON network; point it at r/8). Keep every working feature and the movement (tools/testA/parity.mjs must give identical output to r/7).
+The owner's words (Gabriel): "make it so the NPCs, when you're in casual mode, chase you like they do in Gila and they don't just bounce around and have no threat. and make it so you can't fight back unless you like blow them up or something, like in Gila". Gilla is the Quest game the owner plays. He also chose to keep player monsters' higher jumps.
+
+## Design
+- NPC monsters (the map monsters in CASUAL when nobody is the monster) become real hunters: they find players in their map quickly, chase directly and persistently, search the last known spot when they lose you, and kill by grabbing (same grab/overpower/struggle system as player monsters, overpower times per kind) as well as their hits. They must be a real threat but escapable with good movement and climbing. No change to Rot or Be the Monster hunts, no NPCs in the Stump (existing rule), and none while a player is the monster (existing rule).
+- Players can't hurt NPC monsters with hands: a punch only makes a dull thud and a tiny shove, no hurt, no flinch, no sever. (Player-controlled monsters in Be the Monster still take PLAYER_HP heavy hits, unchanged.)
+- The only way to stop an NPC monster: BOMBS. A few lit-fuse bombs lie at spots in each map (forest and ward) in CASUAL only (hidden during a Be the Monster hunt and in other modes). Grab one (grip near it), carry it in that hand, let go to throw it with your hand's speed. A thrown bomb flies with gravity and explodes when it hits anything or after its fuse. NPC monsters inside the blast are blown apart (existing burst gore, plus the blast) and come back much later away from players; apes in the blast are knocked back hard, and a close one loses an arm. Used bombs come back at their spot later.
+
+## Interfaces
+### X (bombs.js, new): host + client logic
+ export const BOMB = { perMap: 4, respawn: 45, fuse: 3, radius: 3.2, sever: 1.1, knock: 9, reach: 0.3, maxSpeed: 20, monsterBack: 60 }
+ export class BombSim { constructor(sim) ; update(dt) ; event(fromId, type, data) /* 'bgrab' {id, side}, 'bthrow' {id, side, p:[3], v:[3]} */ ; snapshot() -> array ; restore(array) ; reset() }
+ export class BombView { constructor(game) ; apply(array) ; fx(k, d) /* handles every 'bomb_*' effect */ ; update(dt) /* my own grab/throw detection */ ; present(dt) }
+ HostSim and ClientView call these through hooks; X writes the exact patch for modes.js in its report (the lead applies it). Effects go through game.broadcast like the others (never name a data field k).
+### F (bombfx.js, new): look and sound
+ export function createBombFX({ scene, audio, gore }) -> { add(id) -> { setPos(pos:Vector3, quat:Quaternion|null), setLit(f /* 0 = cold, 0..1 fuse burning */), setVisible(on), dispose() }, pickup(at[3]), blast(at[3], s /* 0.5..1 */), dud(at[3]), update(dt), clear() }
+ Sounds via audio.js DEF: bomb_pickup, bomb_fuse (loop), bomb_throw, bomb_blast, monster_thud (a punch that does nothing to an NPC monster).
+### H (hunters): bots.js MonsterNPC and the NPC-monster parts of modes.js (_monsters, _wake, _awayNode, _runMonsters, _edible, _lure, NPC specials, the NPC branch of _contact, NPC grabs), and nothing else in modes.js.
+
+## Ownership
+H: r/8/js/bots.js and only the NPC-monster functions of r/8/js/modes.js listed above.
+X: r/8/js/bombs.js (new); patches for modes.js / main.js / xrinput.js go in its report.
+F: r/8/js/bombfx.js (new), r/8/js/audio.js (sounds only), r/8/js/gore.js (if the blast needs new gore), r/8/js/monsterfx.js (only if needed).

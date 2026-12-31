@@ -49,7 +49,7 @@ export const MAXW = 6;
 export function creatureMaterial(A, opt = {}) {
   const U = opt.U || {
     uN: { value: A.n }, uM: { value: A.m }, uTint: { value: new THREE.Color(1, 1, 1) }, uBlood: { value: 0 }, uWn: { value: 0 },
-    uW: { value: Array.from({ length: MAXW }, () => new THREE.Vector4(0, 0, 0, 0)) }, uGlow: { value: opt.glow ?? 1 }, uRim: { value: opt.rim ?? 1 }, uGore: opt.palette ?? gorePalette, uFl: { value: new THREE.Vector4(0, 0, 0, 0) }
+    uW: { value: Array.from({ length: MAXW }, () => new THREE.Vector4(0, 0, 0, 0)) }, uGlow: { value: opt.glow ?? 1 }, uRim: { value: opt.rim ?? 1 }, uGore: opt.palette ?? gorePalette, uFl: { value: new THREE.Vector4(0, 0, 0, 0) }, uHF: { value: new THREE.Vector3(0, 0, 0) }, uHI: { value: new THREE.Vector2(0, 0) }
   };
   const mat = new THREE.MeshStandardMaterial({ map: opt.px ? A.px : A.c, roughness: 1, metalness: 0, flatShading: true });
   mat.userData.U = U;
@@ -74,7 +74,7 @@ export function creatureMaterial(A, opt = {}) {
       .replace('#include <common>', `#include <common>
         varying mat3 vSk; varying vec3 vB; varying vec2 vEx;
         uniform sampler2D uN, uM; uniform vec3 uTint; uniform float uBlood, uGlow, uRim; uniform int uWn; uniform vec4 uW[${MAXW}]; uniform vec3 uGore[3];
-        float gWet, gGlow, gRough;${opt.wax ? ' uniform vec4 uFl; float gWax;' : ''}`)
+        float gWet, gGlow, gRough;${opt.wax ? ' uniform vec4 uFl; uniform vec3 uHF; uniform vec2 uHI; float gWax;' : ''}`)
       .replace('#include <map_fragment>', `
         vec3 alb = texture2D(map, vMapUv).rgb, mk = texture2D(uM, vMapUv).rgb, nt = texture2D(uN, vMapUv).xyz*2.0-1.0;
         gRough = mk.g; gWet = min(mk.b*2.0,1.0); gGlow = max(mk.b*2.0-1.0,0.0);
@@ -115,7 +115,9 @@ export function creatureMaterial(A, opt = {}) {
           ${opt.wax ? `{ vec3 q = vB-uFl.xyz; float d2 = dot(q,q); // wax drinks the light of its own wick
             float th = .55+.45*fr; vec3 deepc = vec3(1.0,.36,.07), nearc = vec3(1.0,.70,.32); float g1 = 1.0/(1.0+d2*170.0), g2 = 1.0/(1.0+d2*26.0);
             outgoingLight += alb*(nearc*g1*2.6+deepc*g2*.85)*th*uFl.w*(.18+.82*gWax)*(1.0-gGlow);
-            outgoingLight += alb*vec3(1.0,.72,.42)*(amb*.30+.02)*gWax*(.35+.65*(1.0-nv)); }` : ''} }
+            outgoingLight += alb*vec3(1.0,.72,.42)*(amb*.30+.02)*gWax*(.35+.65*(1.0-nv));
+            if (uHI.x+uHI.y > .001) { vec3 r1 = vB-uHF, r2 = vB-vec3(-uHF.x,uHF.y,uHF.z); // burning hands light their own wax
+              float h = uHI.x/(1.0+dot(r1,r1)*120.0) + uHI.y/(1.0+dot(r2,r2)*120.0); outgoingLight += alb*vec3(1.0,.50,.15)*h*th*(.30+.70*gWax)*(1.0-gGlow); } }` : ''} }
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'guts-creature-' + skinned + (opt.fog ?? 1) + (opt.wax ? 'w' : '') + (opt.px ? 'p' : '');
@@ -233,12 +235,12 @@ export function createBody(def, { color, local = false } = {}) {
   const mats = [creatureMaterial(CLEAN, def.mats[0])]; if (ROT) mats.push(creatureMaterial(ROT, def.mats[1]));
   const px = !!(def.px && CLEAN.px), pxm = px ? mats.map((m, i) => creatureMaterial(i ? ROT : CLEAN, { ...def.mats[i], px: true, U: m.userData.U })) : null;
   const matFor = i => px ? [mats[i], pxm[i]] : mats[i];
-  const st = { local, infected: false, sev: { left: false, right: false }, lod: local ? 0 : 1, want: local ? 0 : 1, wi: 0, wn: 0, mouth: 0, gape: 0, lift: 0, t: Math.random() * 10, init: false };
+  const st = { local, infected: false, sev: { left: false, right: false }, lod: local ? 0 : 1, want: local ? 0 : 1, wi: 0, wn: 0, mouth: 0, gape: 0, lift: 0, t: Math.random() * 10, init: false, agit: 0 };
   let A = CLEAN, mesh = skinnedMesh(geometryFor(A, st, st.lod, px), matFor(0), rig); group.add(mesh);
   mesh.onBeforeRender = (r, s, cam) => { if (st.local) return; const e = cam.matrixWorld.elements, c = mesh.boundingSphere.center, d = Math.hypot(e[12] - c.x, e[13] - c.y, e[14] - c.z), l = st.lod; st.want = d < (l === 0 ? 1.7 : 1.4) * lk ? 0 : d < (l === 2 ? 8 : 9) * (1 + (lk - 1) * .3) ? 1 : 2; };
   const refresh = () => { A = st.infected ? ROT : CLEAN; mesh.geometry = geometryFor(A, st, st.lod, px); mesh.material = matFor(st.infected ? 1 : 0); };
   const tint = new THREE.Color();
-  const Qb = new Q4(), Qc = new Q4(), Qh = new Q4(), Qhip = new Q4(), headP = new V3(), lastP = new V3(), vel = new V3(), sway = new V3(), swayV = new V3(), neckW = new V3(), B0 = new V3(), lean = new V3();
+  const Qb = new Q4(), Qc = new Q4(), Qh = new Q4(), Qhip = new Q4(), headP = new V3(), lastP = new V3(), vel = new V3(), pvel = new V3(), sway = new V3(), swayV = new V3(), neckW = new V3(), B0 = new V3(), lean = new V3();
   let yaw = 0;
   const mkArm = side => ({ side, pole: new V3(), poleOk: false, tu: 0, tf: 0, slack: 0, curl: { i: .2, m: .25, t: .2, r: .25 }, grow: 1, clavQ: new Q4(), wrist: new V3(), elbow: new V3(), sh: new V3(), err: 0, bend: 0, last: new V3(), stretch: 1 });
   // ground clearance (metres below the head). crouch: 0 hanging, 1 with the base on the floor; plant: hands may be on it
@@ -312,11 +314,13 @@ export function createBody(def, { color, local = false } = {}) {
     _qt.setFromAxisAngle(K.A, T0 * .48); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
     _qt.setFromAxisAngle(K.A, T0 * .70); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore2], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
     _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75));
-    boneMat(M[b.hand], P, Qhand, K.palm, K.F, gr, gr);
+    let sq = 0; if (def.clench) { sq = sstep(.62, .98, ar.curl.m) * def.clench; if (sq > .001) { _g.copy(K.N).applyQuaternion(Qhand); _q.setFromAxisAngle(_g, .05 * sq * Math.sin(st.t * 39 + sg)); Qhand.premultiply(_q); } }
+    boneMat(M[b.hand], P, Qhand, K.palm, K.F, gr * (1 + .10 * sq), gr * (1 + .16 * sq));
     // ---- fingers
     const flat = plant * .14 * (1 - sstep(.07, .16, P.y - floorY)); const fi = fingers, cu = ar.curl, a = damp(26, dt), cl = st.sev[ar.side] ? .45 : 1;
     cu.i += (clamp(fi ? fi.index ?? 0 : .15, 0, 1) - cu.i) * a; cu.m += (clamp(fi ? fi.grip ?? 0 : .2, 0, 1) - cu.m) * a; cu.t += (clamp(fi ? fi.thumb ?? 0 : .2, 0, 1) - cu.t) * a; cu.r = cu.m;
-    for (let q = 0; q < fnames.length; q++) { const f = fnames[q], o = K.fing[f], c = cu[f] * (1 - flat * 5.7 * (1 - cu[f])); let par = M[b.hand];
+    const tw = def.twitch ? def.twitch * Math.sin(st.t * 9.3 + sg * 2) * Math.sin(st.t * 3.7 + sg) : 0; // burning fingers never stay still
+    for (let q = 0; q < fnames.length; q++) { const f = fnames[q], o = K.fing[f], c = clamp(cu[f] + tw * (f === 't' ? -.6 : 1) + sq * .35, 0, 1.25) * (1 - flat * 5.7 * (1 - cu[f])); let par = M[b.hand];
       for (let j = 0; j < 3; j++) { const an = (curlMax[f][j] * c * (j === 2 ? .5 + .5 * c : 1) + (j === 0 ? -(.10 + flat * (f === 't' ? 2.3 : 1)) * (1 - c) : .10 * (1 - c))) * cl; _qt.setFromAxisAngle(o.ax[j], an); boneMat(_m, o.p[j], _qt, o.p[j]); M[o.b[j]].multiplyMatrices(par, _m); par = M[o.b[j]]; } }
     _e.copy(K.palm).applyMatrix4(M[b.hand]); ar.err = _e.distanceTo(P);
   }
@@ -329,7 +333,8 @@ export function createBody(def, { color, local = false } = {}) {
         _a.set(-vel.x * .10 + .10 * Math.sin(t * 7.1 + e.ph) + .05 * Math.sin(t * 17 + e.ph * 2), 1, -vel.z * .10 + .09 * Math.sin(t * 8.3 + e.ph * 3)).normalize(); _b.copy(e.at).applyMatrix4(M[e.par]);
         _q.setFromUnitVectors(UP, _a); boneMat(M[e.i], _b, _q.multiply(Qb), e.at, UP, (.78 + .30 * fl + .45 * g) * (1 + .12 * Math.sin(t * 19 + e.ph * 5)), .92 + .16 * fl + .15 * g); continue;
       }
-      const w = clamp(g - (e.lag || 0), 0, 1) / (1 - (e.lag || 0)); _qt.setFromAxisAngle(e.ax, e.ang * w + (e.idle || 0) * Math.sin(t * 1.7 + (e.ph || 0)) + (e.shiver || 0) * w * Math.sin(t * 47 + (e.ph || 0))); boneMat(_m, e.at, _qt, e.at); if (e.slide) { _m.elements[12] += e.slide[0] * w; _m.elements[13] += e.slide[1] * w; _m.elements[14] += e.slide[2] * w; }
+      let w = clamp(g - (e.lag || 0), 0, 1) / (1 - (e.lag || 0)); if (def.flex && e.bone !== 'jaw') w = Math.max(w, def.flex * (.5 + .5 * Math.sin(t * (def.flexRate || 1.3))) * (1 + st.agit)); // ribs/plates heave on their own
+      const rat = def.rattle ? def.rattle * st.agit * Math.sin(t * 61 + e.i * 2.3) : 0; _qt.setFromAxisAngle(e.ax, e.ang * w + (e.idle || 0) * Math.sin(t * 1.7 + (e.ph || 0)) + (e.shiver || 0) * w * Math.sin(t * 47 + (e.ph || 0)) + rat); boneMat(_m, e.at, _qt, e.at); if (e.slide) { _m.elements[12] += e.slide[0] * w; _m.elements[13] += e.slide[1] * w; _m.elements[14] += e.slide[2] * w; }
       M[e.i].multiplyMatrices(M[e.par], _m);
     }
     if (def.flame) { const u = mats[0].userData.U; u.uFl.value.set(def.flame[0], def.flame[1], def.flame[2], fl * (1 + .9 * g)); u.uGlow.value = def.mats[0].glow * (.75 + .35 * fl); }
@@ -354,6 +359,8 @@ export function createBody(def, { color, local = false } = {}) {
       dy = ty - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); const lim = 62 * D2R; if (Math.abs(dy) > lim) yaw += dy - Math.sign(dy) * lim;
       // ---- velocity driven sway of the hanging torso
       if (dt > 1e-4) { _a.copy(headP).sub(lastP).divideScalar(dt); if (_a.lengthSq() > 900) _a.set(0, 0, 0); vel.lerp(_a, damp(9, dt)); } lastP.copy(headP);
+      // agitation: how hard it just changed course (rib rattle, jaw chatter)
+      if (dt > 1e-4 && st.init) st.agit = Math.max(st.agit - dt * 2.2, Math.min(1, pvel.distanceTo(vel) / dt / 45)); pvel.copy(vel);
       _a.copy(vel).multiplyScalar(-.085); _a.y *= .3; if (_a.length() > .62) _a.setLength(.62); const sk = 60, sc = 9; swayV.addScaledVector(_b.copy(_a).sub(sway), sk * dt).multiplyScalar(Math.max(0, 1 - sc * dt)); sway.addScaledVector(swayV, dt); if (sway.length() > .8) sway.setLength(.8);
       Qb.setFromAxisAngle(UP, yaw);
       // ---- the base hangs straight under the head; it swings behind when moving and settles upright near the floor
@@ -368,7 +375,7 @@ export function createBody(def, { color, local = false } = {}) {
       if (A.pivot.y !== 0) { _a.copy(A.pivot).applyQuaternion(Qb).add(headP); boneMat(M[I.head], _a, Qh, A.pivot); } else boneMat(M[I.head], headP, Qh, ZERO); neckW.copy(J[I.neck]).applyQuaternion(Qn).add(headP); if (st.local) { _a.set(0, -.012, .055).applyQuaternion(Qb); neckW.add(_a); }
       _a.copy(J[I.neck]).multiplyScalar(.5).addScaledVector(J[I.head], .5); _q.copy(Qc); if (!st.local) _q.slerp(Qh, .5); 
       boneMat(M[I.neck], neckW, _q, J[I.neck]);
-      const br = 1 + .013 * Math.sin(st.t * 2.1); boneMat(M[I.chest], neckW, Qc, J[I.neck], FWD, br, 1); 
+      const B = def.breath, br = 1 + (B ? B[0] : .013) * Math.sin(st.t * (B ? B[1] : 2.1)); boneMat(M[I.chest], neckW, Qc, J[I.neck], FWD, br, 1); 
       _q.copy(Qc); _q3.setFromUnitVectors(_a.set(0, -1, 0), _b.set(sway.x * 1.15 * kSw, -1, sway.z * 1.15 * kSw).normalize()); Qhip.copy(_q3).multiply(Qb); 
       _q.slerp(Qhip, .45); _a.copy(J[I.spine]).applyMatrix4(M[I.chest]); boneMat(M[I.spine], _a, _q, J[I.spine]);
       _a.copy(J[I.hips]).applyMatrix4(M[I.spine]); boneMat(M[I.hips], _a, Qhip, J[I.hips]);
@@ -385,6 +392,8 @@ export function createBody(def, { color, local = false } = {}) {
     setColor(hex) { tint.set(hex); if (def.fixed) return; for (const m of mats) { const c = m.userData.U.uTint.value; c.copy(tint).multiplyScalar(2.05); if (m === mats[1]) { const l = .3 * c.r + .5 * c.g + .2 * c.b; c.lerp(_col.setRGB(l * 1.02 + .10, l * 1.0 + .10, l * .72 + .05), .55); } } },
     setInfected(b) { if (!ROT || b === st.infected) return; st.infected = !!b; refresh(); },
     setBlood(x) { for (const m of mats) m.userData.U.uBlood.value = clamp(x, 0, 1); },
+    /** wax only: how brightly each hand's fire lights its own skin, 0..~2 */
+    setHandFire(l, r) { for (const m of mats) m.userData.U.uHI.value.set(+r || 0, +l || 0); },
     sever(side) { if (st.sev[side]) return; st.sev[side] = true; arms[side].grow = .25; arms[side].gt = 0; refresh(); },
     regrow(side) { if (!st.sev[side]) return; st.sev[side] = false; arms[side].grow = .25; arms[side].gt = 0; refresh(); },
     /** splits skin at a world point: snapped to the nearest skinned vertex and stored in bind space */
@@ -401,6 +410,7 @@ export function createBody(def, { color, local = false } = {}) {
     dispose() { group.removeFromParent(); mats.forEach(m => m.dispose()); if (pxm) pxm.forEach(m => m.dispose()); rig.skel.dispose(); }
   };
   Object.defineProperty(api, 'color', { get: () => tint.getHex() });
+  if (def.handFire) for (const m of mats) m.userData.U.uHF.value.copy(CLEAN.R.palm);
   api.setColor(color ?? def.color ?? 0x8a4b22); return api;
 }
 const HANG = 1.3, BOTTOM = .483, SIDES = ['left', 'right'], ZERO = new V3(), FWD = new V3(0, 0, 1), _col = new THREE.Color();

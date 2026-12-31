@@ -4,7 +4,7 @@ import { settings } from './settings.js';
 import { Collider, Locomotion } from './locomotion.js';
 import { XRInput, ScreenInput } from './xrinput.js';
 import { Game } from './modes.js';
-import { createNet, cleanName, cleanCode, randomCode } from './net.js';
+import { createNet, cleanCode, randomCode, autoName } from './net.js';
 import { loadApe, createApe, gripQuat } from './ape.js';
 import { loadMonster, createMonsterBody } from './monster.js';
 import { createMenu } from './menu.js';
@@ -12,6 +12,7 @@ import { loadGore, createGore } from './gore.js';
 import { buildWorld } from './world.js';
 import { createTerminal } from './terminal.js';
 import { createAudio } from './audio.js';
+import { createVoice } from './voice.js';
 
 const $ = (id) => document.getElementById(id), V3 = THREE.Vector3, say = (t, bad) => { $('note').textContent = t; $('note').classList.toggle('bad', !!bad); };
 const params = new URLSearchParams(location.search);
@@ -83,9 +84,15 @@ const fade = { v: 0, dir: 0, go: null, start(go) { if (this.go) this.go(); this.
 } };
 
 // ---------------------------------------------------------------- the landing tag
-let where = params.get('room') ? 'private' : 'public', ready = false, xrOK = false, started = false;
+let where = params.get('room') ? 'private' : 'public', ready = false, xrOK = false, started = false, offered = false, offering = false;
 const roomParam = cleanCode(params.get('room'));
-$('name').value = settings.get('name'); $('code').value = roomParam || '';
+// Nobody types a name to play: the first visit gets one, Gorilla Tag style, and keeps it. The computer's NAME tab changes it.
+// (A web page can't read the Meta username; only the native Platform SDK of a store build can.)
+if (!settings.get('name')) settings.set('name', autoName());
+const showName = () => { $('youName').textContent = String(settings.get('name')).toUpperCase(); }; showName(); settings.on('name', showName);
+$('code').value = roomParam || '';
+const MIC = { asking: 'Allow the microphone so the room can hear you. You hear them either way.', on: 'Voice chat is on. Mute anyone from the computer.', denied: 'Mic blocked: you still hear everyone. Allow it in the site settings to talk.', 'listen-only': 'No microphone found: you still hear everyone.' };
+const micHint = () => { const v = voice ? voice.state : 'off'; $('micHint').textContent = v === 'on' && !settings.get('mic') ? 'Voice chat is on. Your mic is off.' : MIC[v] || ''; }; settings.on('mic', micHint);
 const HINT = { public: 'Whoever is on. Bots fill in for Tag, Infection and Rot.', private: 'Only apes with the code. No bots.', solo: 'Just you, and whatever lives in the maps.' };
 const GHINT = { goo: 'Neon slime. Nothing comes off.', bloody: 'Blood, but everybody stays in one piece.', feral: 'Arms, ribs, everything.' };
 function paint() {
@@ -94,12 +101,10 @@ function paint() {
 }
 $('where').onclick = (e) => { if (e.target.dataset.v) { where = e.target.dataset.v; paint(); } };
 $('gore').onclick = (e) => { if (e.target.dataset.v) settings.set('gore', e.target.dataset.v); }; settings.on('gore', paint);
-$('name').onchange = () => { const n = $('name').value.trim(); if (n) { $('name').value = cleanName(n); settings.set('name', $('name').value); if (net) net.updateProfile(); } };
 $('copy').onclick = async () => { const c = cleanCode($('code').value); if (!c) return say('Codes are 4 to 10 letters or numbers.', true); const u = location.origin + location.pathname + '?room=' + c; try { await navigator.clipboard.writeText(u); say('Copied. Send it to a friend: ' + u); } catch { say(u); } };
 $('tag').onsubmit = (e) => e.preventDefault();
 // Checks the tag, then heads for the chosen room. The game is playable offline while that happens.
 function check() {
-  $('name').onchange(); if (where !== 'solo' && !settings.get('name')) { say('Type your username first.', true); $('name').focus(); return false; }
   if (where === 'private' && !cleanCode($('code').value)) { say("That code won't work. Use 4 to 10 letters or numbers.", true); $('code').focus(); return false; } return true;
 }
 function travel() {
@@ -107,12 +112,13 @@ function travel() {
   if (net.state === 'online' && (where === 'public' ? !at.code : at.code === c)) return; if (where === 'public') net.joinPublic(); else net.joinPrivate(c);
 }
 paint();
-if ($('keys') && !/>M</.test($('keys').innerHTML)) $('keys').insertAdjacentHTML('beforeend', ' &nbsp; <b>M</b> menu');
+if ($('keys') && !/>M</.test($('keys').innerHTML)) $('keys').insertAdjacentHTML('beforeend', ' &nbsp; <b>M</b> menu &nbsp; <b>R</b> throw fire (Fire Guy) &nbsp; hold a <b>MOUSE BUTTON</b> to grab (monster)');
 
 // ---------------------------------------------------------------- game objects
-let world, collider, game, net, terminal, menu, gore, xrInput, screenInput, input, audio; const loco = new Locomotion(null);
+let world, collider, game, net, terminal, menu, gore, xrInput, screenInput, input, audio, voice; const loco = new Locomotion(null);
 let area = '', ambience = null, paused = false, recentre = false, snapReady = true, last = 0, simT = 0;
 const tips = [new THREE.Vector3(), new THREE.Vector3()], fingertips = () => { const me = game.view.mine; if (!me || !me.ok) return null; me.ape.fingertip('left', tips[0]); me.ape.fingertip('right', tips[1]); return tips; }; // the index fingers press the computer's keys
+const headOf = (id) => { const p = game.view.poseOf(id); return p ? p.head.pos : null; }; // where a player's voice comes from, ape or monster
 const profile = () => ({ name: settings.get('name') || 'YOU', color: [settings.get('colorR'), settings.get('colorG'), settings.get('colorB')] });
 // Sound must never stop the game: a failing audio call is logged once and skipped.
 const NO_LOOP = { setGain() {}, setPos() {}, stop() {} };
@@ -127,15 +133,17 @@ async function boot() {
   const seen = watchDownloads((name, f) => { const k = /^world/.test(name) ? 'world' : /^(monster|choir|knuckle|tallow)/.test(name) ? 'monster' : /^gore/.test(name) ? 'gore' : 'ape'; marks[k] = Math.max(marks[k], Math.min(0.9, f * 0.9)); show(); });
   const part = (k, p) => p.then((v) => { marks[k] = 1; show(); return v; }); show();
   net = createNet({ getProfile: profile }); audio = quietly(createAudio()); const loud = () => audio.setVolume(settings.get('volume')); loud(); settings.on('volume', loud);
+  voice = createVoice({ net, audio, settings });
   const [w] = await Promise.all([part('world', buildWorld(scene, renderer)), part('ape', loadApe()), part('monster', loadMonster()), part('gore', loadGore()), part('net', Promise.race([net.init(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}))]); seen();
   world = w; collider = loco.collider = new Collider(world.colliderGeometry, world.surfaceOf); gore = createGore(scene, world); xrInput = new XRInput();
   input = xrInput; loco.onTouch = (side, speed, surface, pos) => {
     const my = game.view.mine, bone = my && my.claw[side]; if (speed > 0.25) slap(surface, pos, Math.min(1, 0.12 + speed * 0.11), bone); input.pulse(side, Math.min(1, 0.12 + speed * 0.1), 14 + Math.min(50, speed * 7));
   };
-  game = new Game({ world, collider, loco, audio, gore, hud, settings, scene, input, createApe, createMonsterBody, net, profile, slap, fade: (go) => fade.start(go) });
+  game = new Game({ world, collider, loco, audio, gore, hud, settings, scene, input, createApe, createMonsterBody, net, profile, slap, fade: (go) => fade.start(go) }); game.voice = voice;
   const handlers = { tipRadius: 0.012,
     startMode: (id) => { if (!game.start(id)) terminal.setStatus('HOST PICKS THE MODE'); }, joinPrivate: (c) => { c = cleanCode(c || randomCode()); if (c) { where = 'private'; $('code').value = c; paint(); net.joinPrivate(c); } else terminal.setStatus('4 TO 10 LETTERS OR NUMBERS'); },
     joinPublic: () => { where = 'public'; paint(); net.joinPublic(); }, leave: () => { where = 'solo'; paint(); net.leave(); }, sound: (name, pos) => audio.play(name, { pos }), kick: (id) => net.kick(id), isHost: () => net.isHost,
+    mute: (id, on) => voice.mute(id, on), isMuted: (id) => voice.isMuted(id), talking: (id) => (id === net.myId ? voice.myLevel() : voice.level(id)) > 0.12, voiceState: () => voice.state,
     getStatus: () => ({ state: net.state, code: net.room ? net.room.code : null, private: !!(net.room && net.room.private), players: net.players(), isHost: net.isHost }),
   };
   terminal = createTerminal(world, settings, handlers); scene.add(terminal.group);
@@ -146,6 +154,8 @@ async function boot() {
   world.update(0.016, loco.head); applyRig(); expose();
   await renderer.compileAsync(scene, camera).catch(() => {});
   ready = true; $('bar').style.width = '0'; $('screen').disabled = false; await checkXR(); renderer.setAnimationLoop(frame);
+  // Ask for the mic now, on the flat page, so the prompt never pops up inside the headset; then let the browser offer VR itself.
+  const asked = voice.start(); micHint(); asked.then(micHint, micHint); Promise.race([asked, new Promise((r) => setTimeout(r, 5000))]).then(offer, offer);
 }
 // Follows fetch() bodies so the bar moves with the big files.
 function watchDownloads(cb) {
@@ -158,22 +168,33 @@ function watchDownloads(cb) {
 async function checkXR() {
   let why = ''; if (!window.isSecureContext) why = 'VR needs an https:// link. Open the real one.'; else if (!navigator.xr) why = "This browser can't do VR. Open this page in the Meta Quest Browser on your headset.";
   else try { xrOK = await navigator.xr.isSessionSupported('immersive-vr'); if (!xrOK) why = 'No headset found. On Quest, open this page in the Meta Quest Browser.'; } catch { why = 'VR is blocked for this page. Check the site permissions.'; }
-  $('vr').disabled = !xrOK; $('vrText').textContent = xrOK ? 'ENTER VR' : 'NO VR HERE'; if (why) say(why); else if (!$('note').textContent) say('Ready.');
+  $('vr').disabled = !xrOK; $('vrText').textContent = xrOK ? 'PLAY IN VR' : 'NO VR HERE'; if (why) say(why); else if (!$('note').textContent) say('Ready.');
 }
 
 // ---------------------------------------------------------------- sessions
+const XR_INIT = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'bounded-floor'] };
+// Both ways into the headset end here: the PLAY button, and the browser's own Enter VR that offerSession() puts up.
+async function enter(session) {
+  audio.unlock(); // the mic was asked for on the flat page (load, PLAY): never from inside the headset
+  const wake = () => audio.unlock(); session.addEventListener('selectstart', wake); session.addEventListener('squeezestart', wake); // an offered session began without a click on the page: the first trigger wakes the sound
+  session.addEventListener('end', () => { document.body.classList.remove('playing'); started = false; $('vr').disabled = false; $('vrText').textContent = 'BACK INTO VR'; say(net.room && net.room.code ? 'You left the headset view. Room ' + net.room.code + ' is still open here.' : 'You left the headset view.'); setTimeout(fit, 50); });
+  session.addEventListener('visibilitychange', () => { paused = session.visibilityState !== 'visible'; if (!paused) recentre = true; });
+  await renderer.xr.setSession(session); renderer.xr.getReferenceSpace().addEventListener('reset', () => { recentre = true; });
+  try { if (session.supportedFrameRates && [...session.supportedFrameRates].includes(72)) await session.updateTargetFrameRate(72); } catch { /* the headset keeps its own rate */ }
+  begin(xrInput);
+}
 $('vr').onclick = async () => {
-  if (!ready || !xrOK || !check()) return; audio.unlock(); $('vr').disabled = true;
-  try {
-    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'bounded-floor'] });
-    session.addEventListener('end', () => { document.body.classList.remove('playing'); started = false; $('vr').disabled = false; $('vrText').textContent = 'BACK INTO VR'; say(net.room && net.room.code ? 'You left the headset view. Room ' + net.room.code + ' is still open here.' : 'You left the headset view.'); setTimeout(fit, 50); });
-    session.addEventListener('visibilitychange', () => { paused = session.visibilityState !== 'visible'; if (!paused) recentre = true; });
-    await renderer.xr.setSession(session); renderer.xr.getReferenceSpace().addEventListener('reset', () => { recentre = true; });
-    try { if (session.supportedFrameRates && [...session.supportedFrameRates].includes(72)) await session.updateTargetFrameRate(72); } catch { /* the headset keeps its own rate */ }
-    begin(xrInput);
-  } catch (e) { $('vr').disabled = false; say("Couldn't start VR: " + e.message, true); }
+  if (!ready || !xrOK || !check()) return; audio.unlock(); voice.start().then(micHint, micHint); micHint(); $('vr').disabled = true; // a mic prompt that was dismissed comes back here, still on the flat page
+  try { await enter(await navigator.xr.requestSession('immersive-vr', XR_INIT)); } catch (e) { $('vr').disabled = false; say("Couldn't start VR: " + e.message + (offering ? ' Or use the Enter VR button the browser shows.' : ''), true); }
 };
-$('screen').onclick = () => { if (!ready || !check()) return; audio.unlock(); begin(screenInput ||= new ScreenInput(canvas)); document.body.classList.add('screen'); canvas.focus(); };
+// Meta Quest Browser: offerSession() makes the browser itself show Enter VR as soon as the link has loaded. Once per page.
+async function offer() {
+  if (offered || !xrOK || !navigator.xr || typeof navigator.xr.offerSession !== 'function' || renderer.xr.isPresenting || started) return; offered = offering = true; let session;
+  try { session = await navigator.xr.offerSession('immersive-vr', XR_INIT); } catch { return; /* declined or withdrawn: the PLAY button still works */ } finally { offering = false; }
+  if (renderer.xr.isPresenting || started || !check()) { session.end().catch(() => {}); return; }
+  $('vr').disabled = true; try { await enter(session); } catch (e) { $('vr').disabled = false; say("Couldn't start VR: " + e.message, true); }
+}
+$('screen').onclick = () => { if (!ready || !check()) return; audio.unlock(); voice.start().then(micHint, micHint); micHint(); begin(screenInput ||= new ScreenInput(canvas)); document.body.classList.add('screen'); canvas.focus(); };
 addEventListener('keydown', (e) => { if (e.code === 'KeyQ' && document.body.classList.contains('screen') && started) { document.body.classList.remove('screen', 'playing'); started = false; if (document.pointerLockElement) document.exitPointerLock(); } });
 function begin(which) { input = which; game.useInput(which); document.body.classList.add('playing'); started = true; paused = false; loco.ready = false; recentre = true; last = 0; travel(); }
 
@@ -215,18 +236,18 @@ function present(dt) {
   const w = hud.wrist.mesh, h = loco.left; w.visible = started;
   if (started && input === screenInput) { w.scale.setScalar(1.5); w.quaternion.copy(loco.headRotation); w.position.copy(_s.set(-0.52, 0.34, -0.55).applyQuaternion(loco.headRotation)).add(loco.head); } // no wrists on a laptop: pin it to the corner
   else if (started) { w.scale.setScalar(0.85); w.quaternion.copy(h.rotation).multiply(TIE); _s.copy(TIE_AT).applyQuaternion(h.rotation); w.position.copy(h.last).add(_s); }
-  audio.setListener(camera);
+  audio.setListener(camera); voice.update(camera, headOf);
   const a = world.areaAt(loco.head); if (started && a !== area) { area = a; if (ambience) ambience.stop(); ambience = audio.loop('ambience_' + a, { gain: 0.5 }); }
 }
 function frame(t, xrFrame) {
   const dt = last ? (t - last) / 1000 : 1 / 72; last = t; if (dt <= 0 || window.__gut.manual) return;
-  if (started) { if (renderer.xr.isPresenting && !xrFrame) return; step(dt, xrFrame); present(Math.min(dt, 0.1)); renderer.render(scene, camera); }
+  if (started) { if (renderer.xr.isPresenting && !xrFrame) return; step(dt, xrFrame); present(Math.min(dt, 0.1)); renderer.render(scene, camera); } else voice.update(camera, headOf); // out of the game, the room's voices keep going
 }
 // A hosting tab that stops being drawn still owes its guests a running round.
 setInterval(() => { if (!game || !net || window.__gut.manual || net.state !== 'online' || !net.isHost || !net.peers.size) return; let late = Math.min(1.1, (performance.now() - simT) / 1000); if (late < 0.4) return; for (; late > 0; late -= 1 / 30) game.update(1 / 30); simT = performance.now(); }, 200);
 
 function expose() {
-  Object.assign(window.__gut, { THREE, renderer, scene, camera, rig, loco, game, net, world, collider, hud, gore, terminal, menu, audio, settings, input: () => input, begin, present,
+  Object.assign(window.__gut, { THREE, renderer, scene, camera, rig, loco, game, net, world, collider, hud, gore, terminal, menu, audio, voice, settings, input: () => input, begin, present,
     step(dt = 1 / 72, xrFrame = null) { step(dt, xrFrame); }, render() { renderer.render(scene, camera); } });
   Object.defineProperty(window.__gut, 'state', { get() { return { paused, started, area, S: game.view.S, sim: game.sim, pos: loco.head.toArray(), xr: renderer.xr.isPresenting }; } });
 }

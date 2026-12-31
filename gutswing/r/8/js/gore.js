@@ -14,7 +14,8 @@ const BURST = {
   knucklewright: [['maul', 'elbowL', 1, .6], ['maul', 'elbowR', 1, .6], ['slab', 'chest', 1.5, .9], ['slab', 'chest', 1.2, 1.2], ['slab', 'shoulderL', 1.3], ['slab', 'shoulderR', 1.4], ['slab', 'hips', 1.1, 1.3], ['slab', 'chest', .8, 1.6], ['spine', 'chest', 1.35, .8], ['ribs', 'chest', 1.3], ['ribs', 'chest', 1.25, .8], ['jaw', 'head', 1.0], ['organ', 'chest', 1.5, .7], ['gut', 'hips', 1.4, .6], ['meat', 'hips', 1.7, .8], ['meat', 'shoulderL', 1.5], ['meat', 'shoulderR', 1.5], ['eye', 'head', .8, 1.5]],
   tallow: [['warm', 'elbowL'], ['warm', 'elbowR'], ['wskull', 'head', 1, .8], ['wlump', 'chest', 1.6, .8], ['wlump', 'chest', 1.3, 1.1], ['wlump', 'hips', 1.7, .7], ['wlump', 'shoulderL', 1.4], ['wlump', 'shoulderR', 1.4], ['wlump', 'hips', .9, 1.4], ['wlump', 'chest', .7, 1.6], ['wlump', 'chest', .6, 1.7], ['ribs', 'chest', 1.0], ['ribs', 'chest', 1.0, 1.2], ['spine', 'chest', 1.0, .8], ['organ', 'chest', .9]]
 };
-const PAL = { blood: [[.42, .012, .010], [.20, .004, .006], [.12, .004, .006], [.34, .006, .006], [.055, .020, .010]], wax: [[.80, .50, .19], [.46, .25, .085], [.10, .035, .015], [.66, .43, .18], [.50, .37, .20]], goo: [[.25, .95, .06], [.05, .55, .12], [.02, .30, .10], [.16, .85, .05], [.05, .30, .06]] };
+const PAL = { blood: [[.42, .012, .010], [.20, .004, .006], [.12, .004, .006], [.34, .006, .006], [.055, .020, .010]], wax: [[.80, .50, .19], [.46, .25, .085], [.10, .035, .015], [.66, .43, .18], [.50, .37, .20]], goo: [[.25, .95, .06], [.05, .55, .12], [.02, .30, .10], [.16, .85, .05], [.05, .30, .06]],
+  char: [[1.0, .40, .07], [.075, .060, .050], [.030, .024, .020], [.10, .075, .060], [.24, .22, .20]] }; // ember, soot, deep, wet char, ash
 let A = null, loading = null;
 export function loadGore() { return loading ||= Promise.all([loadBin('gore.bin'), loadTex('gore_c.webp', true), loadTex('gore_n.webp', false), loadTex('gore_m.webp', false, 1)]).then(([b, c, n, m]) => { const p = new Float32Array(b.a.pos.length); for (let i = 0; i < p.length; i++) p[i] = b.a.pos[i] * b.head.s + b.head.o[i % 3]; A = { ...b, p, c, n, m }; }); }
 const R = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
@@ -36,11 +37,11 @@ function paintAtlas() {
 }
 const HEAD_FADE = 'if (-mvPosition.z < .45) gl_Position = vec4(2.,2.,2.,1.);'; // nothing ever lands on the lens
 
-const _a = new V3(), _b = new V3(), _c = new V3(), _n = new V3(), _d = new V3(), _q = new Q4(), _m = new THREE.Matrix4(), _s = new V3(), _col = new THREE.Color(), UP = new V3(0, 1, 0), Z = new V3(0, 0, 1);
+const _a = new V3(), _b = new V3(), _c = new V3(), _n = new V3(), _d = new V3(), _q = new Q4(), _m = new THREE.Matrix4(), _s = new V3(), _col = new THREE.Color(), UP = new V3(0, 1, 0), Z = new V3(0, 0, 1), SOOT = new THREE.Color(.05, .035, .028);
 
 export function createGore(scene, world) {
-  const group = new THREE.Group(); group.name = 'gore'; scene.add(group); let level = 'feral', time = 0; const uT = { value: 0 }, uC = { value: [...PAL.blood, ...PAL.wax].map(c => new THREE.Color(...c)) }, uGoo = { value: 0 };
-  let mat = 0; // 0 blood, 1 hot wax: set by whoever is being hurt, read by everything that sprays
+  const group = new THREE.Group(); group.name = 'gore'; scene.add(group); let level = 'feral', time = 0; const uT = { value: 0 }, uC = { value: [...PAL.blood, ...PAL.wax, ...PAL.char].map(c => new THREE.Color(...c)) }, uGoo = { value: 0 };
+  let mat = 0; // 0 blood, 1 hot wax, 2 burnt (embers, soot): set by whoever is being hurt, read by everything that sprays
   const kindOf = (who, color) => who && who.kind && BURST[who.kind] ? who.kind : BYCOLOR.get(color) || 'ape';
   const ray = (o, d, m) => world && world.raycast ? world.raycast(o, d, m) : null;
   // ---------------------------------------------------------------- decals
@@ -49,8 +50,8 @@ export function createGore(scene, world) {
   sm.onBeforeCompile = s => { Object.assign(s.uniforms, { uT, uC, uGoo, uA: { value: atlas } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aS; varying vec2 vU; varying vec4 vS; uniform float uT;')
       .replace('#include <begin_vertex>', 'float age = max(uT-aS.y,0.0); float gr = .40+.60*(1.0-pow(1.0-clamp(age/.16,0.,1.),3.0)); vec3 transformed = position; if (aS.z>.5) { transformed.y -= .20; transformed *= gr; transformed.y += .20; } else transformed *= gr*(1.0+.10*smoothstep(0.,3.,age)); vU = vec2(position.x+.5,.5-position.y); vS = vec4(aS.x,age,aS.z,aS.w); if (age>aS.w || aS.w<=0.0) transformed = vec3(0.0);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vU; varying vec4 vS; uniform sampler2D uA; uniform vec3 uC[10]; uniform float uGoo; float sH;')
-      .replace('#include <map_fragment>', `float ci = floor(vS.x+.5); int kk = ci > 15.5 ? 5 : 0; if (kk > 0) ci -= 16.0; vec2 cell = vec2(mod(ci,4.0),floor(ci/4.0+.01)); vec4 at = texture2D(uA,(cell+clamp(vU,.01,.99))/vec2(4.0,3.0)); sH = at.r; float al = at.g;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vU; varying vec4 vS; uniform sampler2D uA; uniform vec3 uC[15]; uniform float uGoo; float sH;')
+      .replace('#include <map_fragment>', `float ci = floor(vS.x+.5); float km = floor(ci/16.0+.01); ci -= km*16.0; int kk = int(km)*5; vec2 cell = vec2(mod(ci,4.0),floor(ci/4.0+.01)); vec4 at = texture2D(uA,(cell+clamp(vU,.01,.99))/vec2(4.0,3.0)); sH = at.r; float al = at.g;
         float runy = .36+.62*(1.0-exp(-vS.y*.55)); if (vS.z>.5) al *= 1.0-smoothstep(runy-.02,runy+.015,vU.y+.03*sin(vU.x*70.0));
         float dry = smoothstep(5.0,26.0,vS.y)*(1.0-uGoo), edge = 1.0-smoothstep(.25,.62,sH); al *= 1.0-smoothstep(vS.w-6.0,vS.w,vS.y); if (al<.02) discard;
         vec3 wet = mix(uC[kk+3],uC[kk+1]*(kk>0?1.5:.75),smoothstep(.40,.95,sH)); diffuseColor.rgb = mix(wet,uC[kk+4]*(.75+.5*edge),dry*(.55+.45*edge)); diffuseColor.a = al*mix(.96,.86,dry);`)
@@ -73,8 +74,8 @@ export function createGore(scene, world) {
   // ---------------------------------------------------------------- droplets: teardrops stretched along their velocity
   const dg = new THREE.SphereGeometry(1, 7, 5); { const p = dg.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < 0) { const k = 1 - .55 * y * y; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } } dg.computeVertexNormals(); }
   const dK = new THREE.InstancedBufferAttribute(new Float32Array(ND), 1); dg.setAttribute('aK', dK); const dk = new Uint8Array(ND);
-  const dm = new THREE.MeshStandardMaterial({ roughness: .12 }); dm.onBeforeCompile = s => { Object.assign(s.uniforms, { uC, uGoo }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aK; varying float vK;').replace('#include <project_vertex>', '#include <project_vertex>\nvK = aK;\n' + HEAD_FADE); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uC[10]; uniform float uGoo; varying float vK;').replace('#include <map_fragment>', 'diffuseColor.rgb = vK > .5 ? uC[5] : uC[0]*.8;')
-    .replace('#include <opaque_fragment>', '{ vec3 Vd=normalize(vViewPosition); vec3 up=(viewMatrix*vec4(0.,1.,0.,0.)).xyz; outgoingLight += diffuseColor.rgb*(.10+uGoo*.6+vK*.35) + vec3(.16)*smoothstep(.72,.95,.5+.5*dot(reflect(-Vd,normal),up)); }\n#include <opaque_fragment>'); };
+  const dm = new THREE.MeshStandardMaterial({ roughness: .12 }); dm.onBeforeCompile = s => { Object.assign(s.uniforms, { uC, uGoo }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aK; varying float vK;').replace('#include <project_vertex>', '#include <project_vertex>\nvK = aK;\n' + HEAD_FADE); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uC[15]; uniform float uGoo; varying float vK;').replace('#include <map_fragment>', 'diffuseColor.rgb = vK > 1.5 ? uC[10] : vK > .5 ? uC[5] : uC[0]*.8;')
+    .replace('#include <opaque_fragment>', '{ vec3 Vd=normalize(vViewPosition); vec3 up=(viewMatrix*vec4(0.,1.,0.,0.)).xyz; outgoingLight += diffuseColor.rgb*(.10+uGoo*.6+min(vK,1.0)*.35+step(1.5,vK)*2.2) + vec3(.16)*smoothstep(.72,.95,.5+.5*dot(reflect(-Vd,normal),up)); }\n#include <opaque_fragment>'); };
   const drops = new THREE.InstancedMesh(dg, dm, ND); drops.frustumCulled = false; drops.count = 0; drops.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(drops);
   const dp = new Float32Array(ND * 3), dv = new Float32Array(ND * 3), dl = new Float32Array(ND * 3), dr = new Float32Array(ND), dt_ = new Float32Array(ND); let dn = 0, probe = 0;
   function drop(p, x, y, z, r, life = 1.6) { let i = dn; if (dn >= ND) i = Math.floor(R(ND)); else dn++; dp[i * 3] = dl[i * 3] = p.x; dp[i * 3 + 1] = dl[i * 3 + 1] = p.y; dp[i * 3 + 2] = dl[i * 3 + 2] = p.z; dv[i * 3] = x; dv[i * 3 + 1] = y; dv[i * 3 + 2] = z; dr[i] = r; dt_[i] = life; dk[i] = mat; }
@@ -87,9 +88,9 @@ export function createGore(scene, world) {
   // ---------------------------------------------------------------- soft red puffs, only for the first instant of a hit
   const pcv = document.createElement('canvas'); pcv.width = pcv.height = 128; { const g = pcv.getContext('2d'); for (let i = 0; i < 40; i++) { const a = R(TAU), q = R() * 34, r = R(10, 28), x = 64 + Math.cos(a) * q, y = 64 + Math.sin(a) * q; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,.16)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); } }
   const pg = new THREE.PlaneGeometry(1, 1), pA = new THREE.InstancedBufferAttribute(new Float32Array(NP * 4), 4), pB = new THREE.InstancedBufferAttribute(new Float32Array(NP * 4), 4); pg.setAttribute('aP', pA); pg.setAttribute('aV', pB);
-  const pm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uT, uC, uM: { value: new THREE.CanvasTexture(pcv) } }, vertexShader: 'attribute vec4 aP,aV; uniform float uT; varying vec2 vU; varying float vA, vK; void main(){ float L=abs(aV.w); vK=aV.w<0.?1.:0.; float t=(uT-aP.w)/L; vU=uv; vA=0.; if(t<0.||t>1.||L<=0.){gl_Position=vec4(2.,2.,2.,1.);return;} float s=(.12+.55*sqrt(t))*(.6+L); vec4 mv=viewMatrix*vec4(aP.xyz+aV.xyz*(1.-exp(-t*3.))*.33-vec3(0.,.25*t*t,0.),1.); float a=aP.w*43.; vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy; mv.xy+=q*s; vA=(1.-t)*(1.-t)*smoothstep(.5,1.1,-mv.z); gl_Position=projectionMatrix*mv; }', fragmentShader: 'uniform sampler2D uM; uniform vec3 uC[10]; varying vec2 vU; varying float vA, vK; void main(){ float a=texture2D(uM,vU).a*vA; if(a<.01) discard; gl_FragColor=vec4(vK>.5?uC[5]*.8:uC[0]*.55,a*.75); \n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' });
+  const pm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uT, uC, uM: { value: new THREE.CanvasTexture(pcv) } }, vertexShader: 'attribute vec4 aP,aV; uniform float uT; varying vec2 vU; varying float vA, vK; void main(){ float L=abs(aV.w); float sm=step(50.,L); L-=sm*100.; vK=aV.w<0.?1.:sm*2.; float t=(uT-aP.w)/L; vU=uv; vA=0.; if(t<0.||t>1.||L<=0.){gl_Position=vec4(2.,2.,2.,1.);return;} float s=(.12+.55*sqrt(t))*(.6+L)*(1.+sm*1.4); vec4 mv=viewMatrix*vec4(aP.xyz+aV.xyz*(1.-exp(-t*3.))*.33+vec3(0.,sm*.9*t-(1.-sm)*.25*t*t,0.),1.); float a=aP.w*43.; vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy; mv.xy+=q*s; vA=(1.-t)*(1.-t)*smoothstep(.5,1.1,-mv.z); gl_Position=projectionMatrix*mv; }', fragmentShader: 'uniform sampler2D uM; uniform vec3 uC[15]; varying vec2 vU; varying float vA, vK; void main(){ float a=texture2D(uM,vU).a*vA; if(a<.01) discard; gl_FragColor=vec4(vK>1.5?uC[11]*1.6:vK>.5?uC[5]*.8:uC[0]*.55,a*(.75-step(1.5,vK)*.2)); \n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' });
   const puffs = new THREE.InstancedMesh(pg, pm, NP); puffs.frustumCulled = false; puffs.renderOrder = 3; puffs.visible = false; group.add(puffs); let pHead = 0, puffEnd = 0;
-  function puff(p, v, life) { const i = pHead; pHead = (pHead + 1) % NP; pA.setXYZW(i, p.x + R(-.05, .05), p.y + R(-.05, .05), p.z + R(-.05, .05), time); pB.setXYZW(i, v.x + R(-1, 1), v.y + R(-.6, 1), v.z + R(-1, 1), mat ? -life : life); pA.needsUpdate = pB.needsUpdate = true; puffEnd = time + 1.2; }
+  function puff(p, v, life) { const i = pHead; pHead = (pHead + 1) % NP; pA.setXYZW(i, p.x + R(-.05, .05), p.y + R(-.05, .05), p.z + R(-.05, .05), time); pB.setXYZW(i, v.x + R(-1, 1), v.y + R(-.6, 1), v.z + R(-1, 1), mat === 2 ? life + 100 : mat ? -life : life); pA.needsUpdate = pB.needsUpdate = true; puffEnd = Math.max(puffEnd, time + life + .2); }
   // ---------------------------------------------------------------- chunks
   const inst = {}, chunks = Array.from({ length: NC }, () => ({ on: false, type: '', slot: 0, p: new V3(), v: new V3(), q: new Q4(), w: new V3(), r: .1, h: .05, sc: 1, t: 0, sleep: false, rest: 0, trail: 0, hits: 0, col: new THREE.Color(1, 1, 1), n: new V3(0, 1, 0) })); let built = false, cMat = null, wMat = null;
   function build() { built = true; const pos = new THREE.BufferAttribute(A.p, 3), uv = new THREE.BufferAttribute(A.a.uv, 2, true), ex = new Uint8Array(A.a.ex); for (let i = 1; i < ex.length; i += 4) ex[i] = 150; for (const t of ['slab', 'maul', 'gate', 'cskull', 'carm']) for (const v of A.a[t]) ex[v * 4 + 1] = 112; const exa = new THREE.BufferAttribute(ex, 4, true); cMat = creatureMaterial({ c: A.c, n: A.n, m: A.m }, { skinned: false }); cMat.side = THREE.DoubleSide; cMat.userData.U.uBlood.value = .95; wMat = creatureMaterial({ c: A.c, n: A.n, m: A.m }, { skinned: false, palette: waxPalette, glow: .8 }); wMat.side = THREE.DoubleSide; wMat.userData.U.uBlood.value = .55;
@@ -100,9 +101,9 @@ export function createGore(scene, world) {
   function chunk(type, p, vx, vy, vz, color, sc = 1, q) {
     if (!built || level !== 'feral') return null; const I = inst[type]; let slot = I.use.indexOf(null); if (slot < 0) { const o = oldest(c => c.type === type); slot = o.slot; free(o); } let c = chunks.find(x => !x.on); if (!c) { c = oldest(); free(c); }
     c.on = true; c.mir = false; c.type = type; c.slot = slot; I.use[slot] = c; c.p.copy(p); c.v.set(vx, vy, vz); if (q) c.q.copy(q); else c.q.set(R(-1, 1), R(-1, 1), R(-1, 1), R(-1, 1)).normalize(); c.w.set(R(-1, 1), R(-1, 1), R(-1, 1)).multiplyScalar(R(4, 13)); const h = A.head.types[type]; c.r = h.r * sc; c.h = h.h * sc; c.sc = sc; c.t = 0; c.sleep = false; c.rest = 0; c.trail = 0; c.hits = 0;
-    c.k = mat; if (WAXY.has(type)) _col.setScalar(.488); else _col.set(color ?? 0x8a4b22); I.m.setColorAt(slot, _col); I.m.instanceColor.needsUpdate = true; I.m.count = Math.max(I.m.count, slot + 1); I.m.visible = true; put(c); return c;
+    c.k = mat; c.fl = 1; if (WAXY.has(type)) _col.setScalar(.488); else _col.set(color ?? 0x8a4b22); if (mat === 2) _col.lerp(SOOT, .82); I.m.setColorAt(slot, _col); I.m.instanceColor.needsUpdate = true; I.m.count = Math.max(I.m.count, slot + 1); I.m.visible = true; put(c); return c;
   }
-  function put(c) { const s = c.sc * (c.t > 24 ? Math.max(0, 1 - (c.t - 24) / 1.2) : 1); _m.compose(c.p, c.q, _s.set(c.mir ? -s : s, s, s)); const m = inst[c.type].m; m.setMatrixAt(c.slot, _m); m.instanceMatrix.needsUpdate = true; }
+  function put(c) { const s = c.sc * (c.t > 24 ? Math.max(0, 1 - (c.t - 24) / 1.2) : 1); _m.compose(c.p, c.q, _s.set(c.mir ? -s : s, s, s)); if (c.fl !== 1) { const e = _m.elements; e[1] *= c.fl; e[5] *= c.fl; e[9] *= c.fl; e[13] -= c.h * .8 * (1 - c.fl); } const m = inst[c.type].m; m.setMatrixAt(c.slot, _m); m.instanceMatrix.needsUpdate = true; }
   function stepChunk(c, dt) {
     mat = c.k;
     c.t += dt; if (c.t > 25.2) return free(c); if (c.sleep) { if (c.t > 24) put(c); return; }
@@ -122,6 +123,21 @@ export function createGore(scene, world) {
     _a.set(0, 0, 0).setComponent(g.userData.flat, 1).applyQuaternion(c.q); if (_a.dot(c.n) < 0) _a.negate(); _q.setFromUnitVectors(_a, c.n); c.q.premultiply(_q); }
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 
+  /** o: spray (blood amount, 1), fling (piece speed, 1), flat (pieces squashed to this and thrown low), burnt (pieces charred, trailing embers), splats (false: none) */
+  function burstWith(who, dir, color, kind, o = {}) {
+      const P = n => who.point ? who.point(n, new V3()) : who.clone().add(OFF[n]); if (who.point && color === undefined) color = who.color; kind = kind || kindOf(who, color); mat = kind === 'tallow' ? 1 : 0; const D = new V3().copy(dir || UP); if (D.lengthSq() > 1e-6) D.normalize(); const chest = P('chest');
+      const sk = o.spray ?? 1, fl = o.fling ?? 1, flat = o.flat || 0;
+      if (sk > 0) { spray(chest, UP, Math.round(60 * sk), 5.2, .75, .019); spray(chest, D.lengthSq() ? D : UP, Math.round(70 * sk), 6.8, .45, .020); for (let i = 0; i < 3; i++) { _c.set(R(-1, 1), R(.1, .8), R(-1, 1)); spray(chest, _c.clone(), Math.round(26 * sk), 5, .22, .017); } for (let i = 0; i < Math.round(12 * sk); i++) puff(chest, _c.set(D.x * 2 + R(-2.5, 2.5), R(0, 3), D.z * 2 + R(-2.5, 2.5)), R(.45, .8)); }
+      const bm = mat; if (o.burnt) mat = 2;
+      const go = (t, at, s = 1, pow = 1, mir = 0) => { const p = P(at), ox = p.x - chest.x, oz = p.z - chest.z; p.x += R(-.05, .05); p.y += R(-.04, .06); p.z += R(-.05, .05);
+        const c = flat ? chunk(t, p, (D.x * 1.2 + ox * 9 + R(-2.6, 2.6) * pow), .4 + R(1.0), (D.z * 1.2 + oz * 9 + R(-2.6, 2.6) * pow), color, s * 1.12)
+          : chunk(t, p, (D.x * 2.6 + ox * 6 + R(-1.7, 1.7) * pow) * fl, (2.4 + R(2.6) * pow + D.y * 2) * fl, (D.z * 2.6 + oz * 6 + R(-1.7, 1.7) * pow) * fl, color, s);
+        if (c && flat) { c.fl = flat; put(c); } if (c && (mir || at === 'elbowL')) { c.mir = true; put(c); } };
+      for (const g of BURST[kind] || BURST.ape) go(...g);
+      mat = bm; if (o.splats === false) return;
+      const f = ray(chest, _b.set(0, -1, 0).clone(), 4); if (f) splat(f.point, f.normal, 1.25); for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + R(.6); const h = ray(chest, new V3(Math.cos(a), R(-.55, .15), Math.sin(a)).normalize(), 3.4); if (h) splat(h.point, h.normal, R(.5, 1.0)); } if (D.lengthSq()) { const h = ray(chest, D, 5); if (h) splat(h.point, h.normal, 1.2); }
+  }
+
   const api = {
     group,
     /** kind (optional): 'ape' or a monster id. Tallow is also recognised by its colour. */
@@ -138,17 +154,41 @@ export function createGore(scene, world) {
       chunk(mat ? 'wlump' : who === 'knucklewright' ? 'slab' : 'meat', point, D.x * 2 + R(-1, 1), 2.2, D.z * 2 + R(-1, 1), color, .6);
       const h = ray(point, D, 3.5); if (h) splat(h.point, h.normal, .85); const f = ray(point, _b.set(0, -1, 0), 3); if (f) splat(f.point, f.normal, .75);
     },
-    burst(who, dir, color, kind) {
-      const P = n => who.point ? who.point(n, new V3()) : who.clone().add(OFF[n]); if (who.point && color === undefined) color = who.color; kind = kind || kindOf(who, color); mat = kind === 'tallow' ? 1 : 0; const D = new V3().copy(dir || UP); if (D.lengthSq() > 1e-6) D.normalize(); const chest = P('chest');
-      spray(chest, UP, 60, 5.2, .75, .019); spray(chest, D.lengthSq() ? D : UP, 70, 6.8, .45, .020); for (let i = 0; i < 3; i++) { _c.set(R(-1, 1), R(.1, .8), R(-1, 1)); spray(chest, _c.clone(), 26, 5, .22, .017); } for (let i = 0; i < 12; i++) puff(chest, _c.set(D.x * 2 + R(-2.5, 2.5), R(0, 3), D.z * 2 + R(-2.5, 2.5)), R(.45, .8));
-      const go = (t, at, s = 1, pow = 1, mir = 0) => { const p = P(at), ox = p.x - chest.x, oz = p.z - chest.z; p.x += R(-.05, .05); p.y += R(-.04, .06); p.z += R(-.05, .05); const c = chunk(t, p, D.x * 2.6 + ox * 6 + R(-1.7, 1.7) * pow, 2.4 + R(2.6) * pow + D.y * 2, D.z * 2.6 + oz * 6 + R(-1.7, 1.7) * pow, color, s); if (c && (mir || at === 'elbowL')) { c.mir = true; put(c); } };
-      for (const g of BURST[kind] || BURST.ape) go(...g);
-      const f = ray(chest, _b.set(0, -1, 0).clone(), 4); if (f) splat(f.point, f.normal, 1.25); for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + R(.6); const h = ray(chest, new V3(Math.cos(a), R(-.55, .15), Math.sin(a)).normalize(), 3.4); if (h) splat(h.point, h.normal, R(.5, 1.0)); } if (D.lengthSq()) { const h = ray(chest, D, 5); if (h) splat(h.point, h.normal, 1.2); }
+    burst(who, dir, color, kind) { burstWith(who, dir, color, kind); },
+    /** A monster's kill. target = a body (as burst) or a point. Each killer leaves its own mess, at every gore level:
+     *  choirmaw (BONE GUY) raked open, bone shards; knucklewright (KNUCKLE GUY) pressed flat into the floor; tallow (FIRE GUY) cooked: embers, soot, smoke.
+     *  goo = neon slime only (smoke and embers are fire, not gore, so FIRE GUY keeps them); bloody = blood, nobody comes apart; feral = everything. */
+    monsterKill(target, dir, victimColor, killerKind) {
+      const who = target && target.point ? target : target && target.isVector3 ? target : Array.isArray(target) ? new V3(+target[0] || 0, +target[1] || 0, +target[2] || 0) : null; if (!who) return;
+      const D = new V3().copy(dir && dir.isVector3 ? dir : Array.isArray(dir) ? _a.set(+dir[0] || 0, +dir[1] || 0, +dir[2] || 0) : UP); if (!(D.lengthSq() > 1e-6)) D.copy(UP); D.normalize();
+      if (who.point && victimColor === undefined) victimColor = who.color; const vk = kindOf(who, victimColor), vmat = vk === 'tallow' ? 1 : 0, chest = who.point ? who.point('chest', new V3()) : who.clone().add(OFF.chest);
+      if (killerKind === 'knucklewright') { // pressed flat: a pancake on the floor, a ring of spatter, every piece squashed
+        mat = vmat; const f = ray(chest, _b.set(0, -1, 0).clone(), 4), floor = f ? f.point.clone() : chest.clone().add(_c.set(0, -.45, 0)), fn = f ? f.normal.clone() : UP.clone();
+        splat(floor, fn, 1.9); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + R(.5), q = R(.75, 1.5); _c.set(chest.x + Math.cos(a) * q, chest.y + .2, chest.z + Math.sin(a) * q); const h = ray(_c, _b.set(0, -1, 0), 3); if (h) splat(h.point, h.normal, R(.35, .7)); }
+        for (let i = 0; i < 10; i++) { const a = i / 10 * TAU + R(.4); spray(floor.clone().addScaledVector(fn, .08), _c.set(Math.cos(a), .06, Math.sin(a)).clone(), 16, R(3.5, 6), .16, .017); }
+        spray(chest, D, 26, 3.5, .5, .018); for (let i = 0; i < 8; i++) puff(floor.clone().addScaledVector(fn, .1), _c.set(R(-3, 3), R(0, .5), R(-3, 3)), R(.5, .8));
+        for (let i = 0; i < 6; i++) { const a = R(TAU); const h = ray(chest, new V3(Math.cos(a), R(-.2, .1), Math.sin(a)).normalize(), 3); if (h) splat(h.point, h.normal, R(.45, .9)); }
+        burstWith(who, D, victimColor, vk, { spray: 0, flat: .34, splats: false }); return;
+      }
+      if (killerKind === 'tallow') { // cooked: less blood (it is sealed), embers and soot, smoke rolling up, burnt pieces
+        burstWith(who, D, victimColor, vk, { spray: .45, burnt: true });
+        mat = 2; spray(chest, UP, 46, 3.4, .9, .014); spray(chest, D, 24, 4.5, .5, .012); for (let i = 0; i < 9; i++) puff(chest, _c.set(D.x + R(-1.2, 1.2), R(.5, 2.2), D.z + R(-1.2, 1.2)), R(1.2, 2.2));
+        const f = ray(chest, _b.set(0, -1, 0).clone(), 4); if (f) splat(f.point, f.normal, 1.45); const h = ray(chest, D, 4); if (h) splat(h.point, h.normal, 1.0); mat = vmat; return;
+      }
+      // choirmaw / default: raked open by bone claws, then splintered
+      burstWith(who, D, victimColor, vk, { fling: 1.15 }); mat = vmat;
+      _c.crossVectors(D, UP); if (_c.lengthSq() < 1e-4) _c.set(1, 0, 0); _c.normalize(); const side = _c.clone();
+      for (let k = -1; k <= 1; k++) spray(chest.clone().addScaledVector(side, k * .11), D, 24, 7.2, .14, .017); // three claw ropes
+      for (let k = -1; k <= 1; k++) { const h = ray(chest.clone().addScaledVector(side, k * .2), D, 5); if (h) splat(h.point, h.normal, .9); }
+      const SH = ['ribs', 'spine', 'jaw', 'ribs', 'spine', 'ribs', 'jaw', 'spine'];
+      for (let i = 0; i < SH.length; i++) { const v = R(5, 9); _c.set(D.x + R(-.7, .7), D.y + R(.1, .9), D.z + R(-.7, .7)).normalize(); chunk(SH[i], chest, _c.x * v, _c.y * v + 1.5, _c.z * v, victimColor, R(.30, .48)); }
     },
+    /** the world's ray test, for effects that need to find a surface (monsterfx.js) */
+    ray: (o, d, m) => ray(o, d, m),
     splat, chunk,
     update(dt) {
       dt = clamp(Number.isFinite(dt) ? dt : .014, 0, .05); time += dt; uT.value = time; if (built) for (const c of chunks) if (c.on) stepChunk(c, dt);
-      const g = 9.81 * dt; for (let i = dn - 1; i >= 0; i--) { dt_[i] -= dt; if (dt_[i] <= 0) { kill(i); continue; } const k = i * 3; dv[k + 1] -= g; const dr_ = 1 - .35 * dt; dv[k] *= dr_; dv[k + 2] *= dr_; dp[k] += dv[k] * dt; dp[k + 1] += dv[k + 1] * dt; dp[k + 2] += dv[k + 2] * dt; }
+      const g = 9.81 * dt; for (let i = dn - 1; i >= 0; i--) { dt_[i] -= dt; if (dt_[i] <= 0) { kill(i); continue; } const k = i * 3; dv[k + 1] -= dk[i] === 2 ? g * .22 : g; const dr_ = 1 - .35 * dt; dv[k] *= dr_; dv[k + 2] *= dr_; dp[k] += dv[k] * dt; dp[k + 1] += dv[k + 1] * dt; dp[k + 2] += dv[k + 2] * dt; }
       // a dozen droplets a frame get a real collision test, round robin
       for (let q = 0; q < 12 && dn > 0; q++) { probe = (probe + 1) % dn; const i = probe, k = i * 3; _a.set(dl[k], dl[k + 1], dl[k + 2]); _b.set(dp[k], dp[k + 1], dp[k + 2]).sub(_a); const L = _b.length(); if (L < .02) continue; _b.divideScalar(L); const h = ray(_a, _b, L + .02); if (h) { mat = dk[i]; if (dr[i] > .008) splat(h.point, h.normal, R(.07, .10) + dr[i] * 7); kill(i); } else { dl[k] = dp[k]; dl[k + 1] = dp[k + 1]; dl[k + 2] = dp[k + 2]; } }
       for (let i = 0; i < dn; i++) { const k = i * 3; _a.set(dv[k], dv[k + 1], dv[k + 2]); const s = _a.length(), r = dr[i] * Math.min(1, dt_[i] * 5); _q.setFromUnitVectors(UP, s > .01 ? _a.divideScalar(s) : UP); _m.compose(_b.set(dp[k], dp[k + 1], dp[k + 2]), _q, _s.set(r * .62, r * (1 + Math.min(5, s * .60)), r * .62)); drops.setMatrixAt(i, _m); dK.array[i] = dk[i]; }

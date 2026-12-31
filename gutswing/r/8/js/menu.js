@@ -1,21 +1,33 @@
-// BE THE MONSTER: a slab of meat-locker wall that hangs in front of you. Three paper butcher tags on hooks, one big red button.
-// Poke it with either index finger or point the laser and pull the trigger. It has no collider and never touches movement.
+// BE THE MONSTER: a slab of meat-locker wall that hangs in front of you. Three paper butcher tags on hooks, one big red button,
+// your level, the gore setting and the mic. Poke it with either index finger or point the laser and pull the trigger.
+// It has no collider and never touches movement. Pressing the big button puts you in the pick for the next round
+// (monster.js / modes.js decide who is picked); levels and unlocks come from progress.js.
 import * as THREE from 'three';
+import { progress } from './progress.js';
 const V3 = THREE.Vector3;
-const W = .75, H = .585, DIST = .65, DROP = .125, FAR = 2.5;
-const CW = .212, CH = .300, CARD_Y = .1175, CARD_X = [-.236, 0, .236], RAIL_Y = .2905;
+const W = .75, H = .71, DIST = .65, DROP = .16, FAR = 2.5;
+const CW = .212, CH = .300, CARD_Y = .180, CARD_X = [-.236, 0, .236], RAIL_Y = .353;
 const TRAVEL = .012, FIRE = .0075, REARM = .003, TIP_R = .009, GRIP = .012; // metres
 const INK = '#241010', PAPER = '#d8c49c', PAPER2 = '#bfa676', RED = '#a8140c', WET = '#d4220f', CREAM = '#fff1d6';
 const FAM = '"Roboto Condensed","sans-serif-condensed","Arial Narrow",Roboto,"Helvetica Neue",Impact,sans-serif';
+const R3 = -.185, R4 = -.2765; // the gore + mic row, the bottom row
 const CTL = [ // id, x, y, w, h, position in the control sheet (px)
-  { id: 'main', x: 0, y: -.0885, w: .470, h: .082, px: 0, py: 0 },
-  { id: 'stump', x: -.2295, y: -.1945, w: .243, h: .066, px: 0, py: 232 },
-  { id: 'minus', x: -.049, y: -.1945, w: .066, h: .066, px: 668, py: 232 },
-  { id: 'plus', x: .1525, y: -.1945, w: .066, h: .066, px: 860, py: 232 },
-  { id: 'close', x: .2815, y: -.1945, w: .139, h: .066, px: 0, py: 424 },
-  { id: 'gauge', x: .0518, y: -.1945, w: .124, h: .066, px: 400, py: 424, still: true },
+  { id: 'level', x: 0, y: -.0035, w: .702, h: .044, px: 0, py: 232, still: true },
+  { id: 'main', x: 0, y: -.088, w: .470, h: .082, px: 0, py: 0 },
+  { id: 'gorelabel', x: -.301, y: R3, w: .100, h: .066, px: 0, py: 552, still: true },
+  { id: 'goo', gore: 'goo', x: -.1715, y: R3, w: .135, h: .066, px: 280, py: 552 },
+  { id: 'bloody', gore: 'bloody', x: -.0285, y: R3, w: .135, h: .066, px: 655, py: 552 },
+  { id: 'feral', gore: 'feral', x: .1145, y: R3, w: .135, h: .066, px: 1030, py: 552 },
+  { id: 'mic', x: .2775, y: R3, w: .147, h: .066, px: 1405, py: 552 },
+  { id: 'stump', x: -.2295, y: R4, w: .243, h: .066, px: 0, py: 362 },
+  { id: 'minus', x: -.049, y: R4, w: .066, h: .066, px: 668, py: 362 },
+  { id: 'plus', x: .1525, y: R4, w: .066, h: .066, px: 860, py: 362 },
+  { id: 'close', x: .2815, y: R4, w: .139, h: .066, px: 1400, py: 362 },
+  { id: 'gauge', x: .0518, y: R4, w: .124, h: .066, px: 1050, py: 362, still: true },
 ];
-const PX = 2700, SHEET = [1280, 608], CARD_PX = [572, 810];
+const PX = 2700, SHEET = [2048, 1024], CARD_PX = [572, 810];
+const GORE = { goo: 'GOO', bloody: 'BLOODY', feral: 'FERAL' };
+export const LAYOUT = { W, H, CTL, CW, CH, CARD_X, CARD_Y, PX, SHEET, CARD_PX }; // for tests and tools
 
 const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -59,37 +71,72 @@ function placeholder(g, m, x, y, w, h) { // only seen until the real portrait ha
   const c = '#' + new THREE.Color(m.color ?? 0xd8c49c).getHexString(), l = g.createRadialGradient(x + w * .5, y + h * .38, 10, x + w * .5, y + h * .45, h * .75); l.addColorStop(0, '#4a2016'); l.addColorStop(1, '#0d0504'); g.fillStyle = l; g.fillRect(x, y, w, h); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x + w / 2, y + h);
   g.fillStyle = '#050202'; g.strokeStyle = c; g.lineWidth = 3; const E = (a, b, p, q, r = 0) => { g.beginPath(); g.ellipse(a, b, p, q, r, 0, 7); g.fill(); }, broad = m.id === 'knucklewright' ? 1.35 : m.id === 'choirmaw' ? .8 : 1.08; E(0, -h * .1, w * .40 * broad, h * .42); E(0, -h * (.56 + (broad < 1 ? .1 : 0)), w * (broad > 1.2 ? .11 : .17), h * .15); for (const s of [-1, 1]) { E(s * w * .36 * broad, -h * .18, w * .11 * broad, h * .32, s * -.22); g.fillStyle = c; E(s * w * .055, -h * (.57 + (broad < 1 ? .1 : 0)), 8, 6); g.fillStyle = '#050202'; } g.restore();
 }
-function drawCard(g, x0, m, art, you, seed) {
+// st: { you, pick, locked, need } — this is you, you are in the pick with it, still locked and the level it needs
+function stamp(g, x, y, r, w, h, fill, edge, lines) { g.save(); g.translate(x, y); g.rotate(r); g.fillStyle = fill; poly(g, [[-w / 2 + 4, -h / 2], [w / 2, -h / 2 - 4], [w / 2 + 4, h / 2], [-w / 2, h / 2 + 4]]); g.fill(); g.strokeStyle = edge; g.lineWidth = 4; poly(g, [[-w / 2 + 16, -h / 2 + 11], [w / 2 - 12, -h / 2 + 7], [w / 2 - 8, h / 2 - 11], [-w / 2 + 12, h / 2 - 7]]); g.stroke(); for (const [t, dy, px, col] of lines) label(g, t, 0, dy, px, w - 50, col); g.restore(); }
+function drawCard(g, x0, m, art, st, seed) {
   const [w, h] = CARD_PX, R = rng(seed); g.save(); g.translate(x0, 0); const l = g.createLinearGradient(0, 0, w * .2, h); l.addColorStop(0, '#e4d3ac'); l.addColorStop(.5, PAPER); l.addColorStop(1, PAPER2); g.fillStyle = l; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${R() < .5 ? '90,60,30' : '255,246,220'},${R() * .16})`; g.fillRect(R() * w, R() * h, 1 + R() * 9, 1 + R()); }
   for (let i = 0; i < 4; i++) { const x = R() * w, y = R() * h, r = 30 + R() * 80, q = g.createRadialGradient(x, y, r * .2, x, y, r); q.addColorStop(0, 'rgba(120,78,34,.0)'); q.addColorStop(.86, 'rgba(120,78,34,.10)'); q.addColorStop(1, 'rgba(120,78,34,0)'); g.fillStyle = q; g.fillRect(0, 0, w, h); }
-  // eyelet
+  // eyelet, with the level it needs on one side and whether you have it on the other
   g.fillStyle = '#7d4f25'; g.beginPath(); g.arc(w / 2, 47, 33, 0, 7); g.fill(); g.fillStyle = '#b97b3e'; g.beginPath(); g.arc(w / 2, 45, 30, 0, 7); g.fill(); g.fillStyle = '#e0a765'; g.beginPath(); g.arc(w / 2 - 4, 40, 25, 3.4, 5.6); g.lineWidth = 5; g.strokeStyle = '#e9bd84'; g.stroke(); g.fillStyle = '#130706'; g.beginPath(); g.arc(w / 2, 47, 19, 0, 7); g.fill();
+  label(g, 'LEVEL ' + st.need, w * .245, 50, 44, w * .36, INK, 'center', 800); label(g, st.locked ? 'LOCKED' : 'UNLOCKED', w * .755, 50, 44, w * .36, st.locked ? RED : '#2f5a1c', 'center', 800);
   const px = 32, py = 96, pw = w - 64, ph = 522; g.fillStyle = INK; g.fillRect(px - 6, py - 6, pw + 12, ph + 12);
   if (art) { const s = Math.max(pw / art.width, ph / art.height), sw = pw / s, sh = ph / s; g.drawImage(art, (art.width - sw) / 2, (art.height - sh) * .35, sw, sh, px, py, pw, ph); } else placeholder(g, m, px, py, pw, ph);
+  if (st.locked) { g.fillStyle = 'rgba(14,6,4,.66)'; g.fillRect(px, py, pw, ph); }
   g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 8; g.strokeRect(px + 4, py + 4, pw - 8, ph - 8);
-  label(g, String(m.name || m.id).toUpperCase(), w / 2, py + ph + 53, 74, w - 56, RED);
-  font(g, 38, 700); const lines = wrap(g, m.blurb || '', w - 50).slice(0, 3), step = 41; lines.forEach((t, i) => label(g, t, w / 2, py + ph + 112 + i * step - (lines.length - 1) * 5, 38, w - 40, INK, 'center', 700));
-  if (you) { g.save(); g.translate(w / 2, py + ph - 62); g.rotate(-.07); g.fillStyle = 'rgba(168,20,12,.94)'; poly(g, [[-196, -40], [198, -44], [202, 38], [-200, 44]]); g.fill(); g.strokeStyle = CREAM; g.lineWidth = 4; poly(g, [[-184, -29], [186, -33], [190, 27], [-188, 33]]); g.stroke(); label(g, 'THIS IS YOU', 0, 1, 56, 350, CREAM); g.restore(); }
+  label(g, String(m.name || m.id).toUpperCase(), w / 2, py + ph + 46, 74, w - 56, st.locked ? '#6d5236' : RED);
+  if (m.power) label(g, String(m.power).toUpperCase(), w / 2, py + ph + 92, 34, w - 44, '#6b1a10', 'center', 800);
+  font(g, 33, 700); const lines = wrap(g, m.blurb || '', w - 50).slice(0, m.power ? 2 : 3), y0 = py + ph + (m.power ? 130 : 112), step = m.power ? 34 : 36; lines.forEach((t, i) => label(g, t, w / 2, y0 + i * step, 33, w - 40, INK, 'center', 700));
+  if (st.locked) stamp(g, w / 2, py + ph * .46, -.09, 420, 170, 'rgba(20,9,7,.93)', '#b8a17a', [['LOCKED', -28, 82, '#efe0bc'], ['REACH LEVEL ' + st.need, 44, 46, '#e8a33c']]);
+  else if (st.you) stamp(g, w / 2, py + ph - 62, -.07, 400, 84, 'rgba(168,20,12,.94)', CREAM, [['THIS IS YOU', 1, 56, CREAM]]);
+  else if (st.pick) stamp(g, w / 2, py + ph - 62, .05, 400, 84, 'rgba(36,16,16,.92)', '#e8a33c', [['IN THE PICK', 1, 56, '#f0dfb9']]);
   g.restore();
 }
-function drawControls(c, S, vol, main) {
+function drawControls(c, S, vol, main, X) {
   const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.fillRect(c.width - 24, c.height - 24, 24, 24);
   const at = id => { const q = CTL.find(k => k.id === id); return [q.px, q.py, q.w * PX, q.h * PX]; };
   const enamel = (id, a, b, seed) => { const [x, y, w, h] = at(id), R = rng(seed), l = g.createLinearGradient(0, y, 0, y + h); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(x, y, w, h); for (let i = 0; i < w * h / 900; i++) { g.fillStyle = R() < .5 ? 'rgba(0,0,0,.07)' : 'rgba(255,230,200,.05)'; g.fillRect(x + R() * w, y + R() * h, 2 + R() * 14, 1 + R() * 2); } return [x, y, w, h]; };
-  { const on = main.on, [x, y, w, h] = on ? enamel('main', '#c71b0f', '#8d0f08', 3) : enamel('main', '#6f5d49', '#54432f', 3); if (on) { g.fillStyle = 'rgba(255,190,150,.20)'; g.fillRect(x + 14, y + 12, w - 28, 7); }
+  const RED_ON = ['#c71b0f', '#8d0f08'], OFF = ['#6f5d49', '#54432f'], PAP = ['#e2d0a8', '#b89f70'];
+  { const on = main.on, [x, y, w, h] = enamel('main', ...(on ? RED_ON : OFF), 3); if (on) { g.fillStyle = 'rgba(255,190,150,.20)'; g.fillRect(x + 14, y + 12, w - 28, 7); }
     if (main.sub) { label(g, main.text, x + w / 2, y + h * .37, 92, w - 110, on ? CREAM : '#d9c7a4'); label(g, main.sub, x + w / 2, y + h * .77, 46, w - 90, on ? '#ffd9b0' : '#f3dfb6', 'center', 800); } else label(g, main.text, x + w / 2, y + h * .53, 126, w - 90, on ? CREAM : '#d9c7a4'); }
+  { // your level: a dark strip with a bar of XP towards the next one, and the next monster to unlock
+    const [x, y, w, h] = at('level'); g.fillStyle = '#150807'; g.fillRect(x, y, w, h); g.fillStyle = 'rgba(255,214,180,.08)'; g.fillRect(x, y, w, 4);
+    label(g, 'LEVEL ' + X.level, x + 160, y + h / 2 + 2, 70, 280, '#f0dfb9', 'center', 900);
+    const bx = x + 320, bw = 880, by = y + 34, bh = h - 68, f = X.need ? Math.max(0, Math.min(1, X.have / X.need)) : 1; g.fillStyle = '#43271d'; g.fillRect(bx, by, bw, bh); g.fillStyle = '#e8a33c'; g.fillRect(bx, by, bw * f, bh); g.fillStyle = 'rgba(255,240,200,.25)'; g.fillRect(bx, by, bw * f, 6);
+    for (let i = 1; i < 10; i++) { g.fillStyle = 'rgba(21,8,7,.55)'; g.fillRect(bx + bw * i / 10 - 2, by, 4, bh); }
+    label(g, X.need ? X.have + ' / ' + X.need + ' XP' : 'TOP LEVEL', x + 1365, y + h / 2 + 2, 56, 300, '#f0dfb9', 'center', 800);
+    label(g, X.next ? X.next.name + ' AT LEVEL ' + X.next.lvl : 'ALL MONSTERS UNLOCKED', x + 1700, y + h / 2 + 2, 46, 360, X.next ? '#ff8a6a' : '#b7e05a', 'center', 800);
+  }
+  { const [x, y, w, h] = at('gorelabel'); g.fillStyle = '#150807'; g.fillRect(x, y, w, h); label(g, 'GORE', x + w / 2, y + h / 2 + 3, 72, w - 30, '#f0dfb9'); }
+  for (const id of ['goo', 'bloody', 'feral']) { const on = X.gore === id, [x, y, w, h] = enamel(id, ...(on ? RED_ON : PAP), id.length * 5); if (on) { g.fillStyle = 'rgba(255,190,150,.20)'; g.fillRect(x + 12, y + 10, w - 24, 6); } label(g, GORE[id], x + w / 2, y + h * .53, 74, w - 40, on ? CREAM : INK); }
+  { const blocked = X.voice === 'denied', on = X.mic && !blocked, [x, y, w, h] = enamel('mic', ...(on ? PAP : ['#4a2a22', '#2c1712']), 19), ink = on ? INK : '#f0dfb9';
+    label(g, blocked ? 'MIC BLOCKED' : on ? 'MIC ON' : 'MIC OFF', x + w / 2 + 44, y + h * .40, 68, w - 150, blocked ? '#ff8a6a' : ink); label(g, blocked ? 'ALLOW IN BROWSER' : 'VOICE CHAT', x + w / 2 + 44, y + h * .78, 36, w - 150, on ? '#5a4126' : '#cbb58c', 'center', 800);
+    // a little microphone, struck through when off
+    const mx = x + 62, my = y + h / 2; g.fillStyle = ink; g.beginPath(); g.ellipse(mx, my - 18, 17, 30, 0, 0, 7); g.fill(); g.strokeStyle = ink; g.lineWidth = 7; g.beginPath(); g.arc(mx, my - 8, 30, .15, Math.PI - .15); g.stroke(); g.fillRect(mx - 4, my + 20, 8, 22); g.fillRect(mx - 20, my + 40, 40, 7);
+    if (!on) { g.strokeStyle = blocked ? '#ff8a6a' : '#e8a33c'; g.lineWidth = 9; g.beginPath(); g.moveTo(mx - 36, my - 50); g.lineTo(mx + 36, my + 46); g.stroke(); } }
   const small = (id, t, px, a = '#e2d0a8', b = '#b89f70', ink = INK) => { const [x, y, w, h] = enamel(id, a, b, id.length * 7); label(g, t, x + w / 2, y + h * .53, px, w - 44, ink); };
   small('stump', 'GO TO THE STUMP', 74); small('close', 'CLOSE', 78, '#4a2a22', '#2c1712', '#f0dfb9');
   for (const [id, s, dim] of [['minus', 0, vol <= 0], ['plus', 1, vol >= 10]]) { const [x, y, w, h] = enamel(id, '#e2d0a8', '#b89f70', 11 + s), cx = x + w / 2, cy = y + h / 2; g.fillStyle = dim ? '#9b8259' : INK; g.fillRect(cx - 47, cy - 13, 94, 26); if (s) g.fillRect(cx - 13, cy - 47, 26, 94); }
   { const [x, y, w, h] = at('gauge'); g.fillStyle = '#150807'; g.fillRect(x, y, w, h); label(g, vol <= 0 ? 'SOUND OFF' : 'VOLUME ' + vol, x + w / 2, y + 48, 56, w - 24, '#f0dfb9', 'center', 800); for (let i = 0; i < 10; i++) { const bh = 22 + i * 5.2; g.fillStyle = i < vol ? (i > 7 ? WET : '#e8a33c') : '#43271d'; g.fillRect(x + 21 + i * 30, y + h - 18 - bh, 22, bh); } }
 }
 
+// What the big button says and does for the card that is up. S: the game's menuState(); m: that card's monster; P: progress.
+export function menuMain(S, m, P = progress) {
+  const name = m ? String(m.name).toUpperCase() : 'MONSTER', locked = !!m && !P.isUnlocked(m.id), need = m ? P.needs(m.id) : 1;
+  if (S.isMonster) return { on: true, text: 'BACK TO GORILLA', sub: S.phase === 'hunt' ? 'GIVES THE ROUND UP. NO XP' : '', act: 'gorilla' };
+  if (!S.canBecome) return { on: false, text: 'NOT RIGHT NOW', sub: String(S.reason || 'WAIT A MOMENT').toUpperCase() };
+  if (S.inPick && (!m || S.inPick === m.id || locked)) return { on: true, text: S.hunter ? 'IN THE NEXT PICK' : 'IN THE PICK', sub: S.phase === 'pick' && S.left > 0 ? 'PICKING IN ' + S.left + '. TAP TO LEAVE' : 'TAP TO LEAVE', act: 'gorilla' };
+  if (locked) return { on: false, text: 'LOCKED', sub: 'REACH LEVEL ' + need };
+  if (S.inPick) return { on: true, text: 'SWITCH TO ' + name, sub: 'YOU STAY IN THE PICK', act: 'become' };
+  if (S.hunter) return { on: true, text: String(S.hunter).toUpperCase() + ' IS THE MONSTER', sub: 'TAP TO JOIN THE NEXT PICK AS ' + name, act: 'become' };
+  return { on: true, text: 'BE THE MONSTER', sub: 'JOIN THE PICK AS ' + name, act: 'become' };
+}
+
 export function createMenu({ scene, settings, audio, getState, onBecome, onGorilla, onStump }) {
   const group = new THREE.Group(); group.name = 'monster-menu'; group.visible = false; scene.add(group);
   const M = (map, o = {}) => new THREE.MeshBasicMaterial({ map, vertexColors: true, fog: false, toneMapped: false, ...o });
   // ---- wall slab, rail, hooks
-  const bc = canvas(1024, 800); drawBoard(bc); const boardTex = texture(bc), bw = [.004, .996];
+  const bc = canvas(1024, Math.round(1024 * H / W)); drawBoard(bc); const boardTex = texture(bc), bw = [.004, .996];
   const parts = [slab(rect(W, H, .02), .016, .006, (x, y) => [x / W + .5, y / H + .5], bw, [1, 1, 1], [.44, .42, .40])];
   parts.push(rod([[-W / 2 + .018, RAIL_Y - .004, .036], [W / 2 - .018, RAIL_Y - .004, .036]], .0075, [.86, .86, .84], bw, 10)); for (const s of [-1, 1]) parts.push(rod([[s * (W / 2 - .03), RAIL_Y - .004, .036], [s * (W / 2 - .03), RAIL_Y - .004, .014]], .010, [.62, .60, .58], bw, 10));
   const board = new THREE.Mesh(geo(parts), M(boardTex)); board.position.z = -.016; group.add(board);
@@ -98,39 +145,43 @@ export function createMenu({ scene, settings, audio, getState, onBecome, onGoril
   const top = (x, y, z = 0) => new V3(x, y, z), hook = rod(new THREE.CatmullRomCurve3([top(0, CH / 2 - .030, .006), top(.0055, CH / 2 - .026, .013), top(.0065, CH / 2 - .014, .016), top(.001, CH / 2 + .002, .015), top(-.0065, CH / 2 + .016, .013), top(-.008, CH / 2 + .029, .014), top(0, CH / 2 + .0385, .016), top(.0075, CH / 2 + .032, .017)]).getPoints(22).map(p => p.toArray()), .0026, [.95, .94, .92], [.9975, .5], 7);
   const cards = [0, 1, 2].map(i => { const f = (x, y) => [(CARD_PX[0] * (i + .5 + x / CW)) / cc.width, y / CH + .5]; const m = new THREE.Mesh(geo([slab(TAG, .005, .0016, f, [.9975, .5], [1, 1, 1], [.86, .76, .56]), hook]), M(cardTex)); m.position.set(CARD_X[i], CARD_Y, .012); group.add(m); return m; });
   // ---- buttons
-  const sc = canvas(...SHEET), ctlTex = texture(sc), wh = [(SHEET[0] - 12) / SHEET[0], 12 / SHEET[1]], RIM = { main: [.86, .20, .13], close: [.42, .26, .20], gauge: [.30, .28, .26] };
+  const sc = canvas(...SHEET), ctlTex = texture(sc), wh = [(SHEET[0] - 12) / SHEET[0], 12 / SHEET[1]], RIM = { main: [.86, .20, .13], close: [.42, .26, .20], gauge: [.30, .28, .26], level: [.30, .28, .26], gorelabel: [.30, .28, .26] };
   const items = CTL.map(q => { const g = geo([slab(rect(q.w, q.h, .007), q.still ? .004 : .020, q.still ? .0015 : .0035, (x, y) => [(q.px + (x / q.w + .5) * q.w * PX) / SHEET[0], 1 - (q.py + (.5 - y / q.h) * q.h * PX) / SHEET[1]], wh, [1, 1, 1], RIM[q.id] || [.84, .74, .55])]); const mesh = new THREE.Mesh(g, M(ctlTex)); mesh.position.set(q.x, q.y, 0); group.add(mesh); return { ...q, mesh, z: .020, d: 0, want: 0, auto: 0, cool: 0, down: false, hot: 0 }; }).filter(q => !q.still);
   cards.forEach((mesh, i) => items.push({ id: 'card' + i, card: i, x: CARD_X[i], y: CARD_Y, w: CW, h: CH, mesh, z: .017, d: 0, want: 0, auto: 0, cool: 0, down: false, hot: 0 }));
   // ---- laser and dot
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(.0016, .0028, 1, 6, 1, true).translate(0, .5, 0).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff5a36, transparent: true, opacity: .55, fog: false, toneMapped: false, depthWrite: false }));
   const dot = new THREE.Mesh(new THREE.CircleGeometry(.0065, 20), new THREE.MeshBasicMaterial({ color: 0xfff1d6, fog: false, toneMapped: false })); beam.visible = dot.visible = false; beam.renderOrder = 6; dot.renderOrder = 7; beam.frustumCulled = false; group.add(beam, dot);
 
-  let isOpen = false, sel = 0, S = null, sig = '', cardSig = '', age = 0, poll = 0, scale = 1, trigUp = false, trigT = 1, hover = null, away = 0;
+  let isOpen = false, sel = Math.max(0, mons.findIndex(m => m.id === settings.get('pickMonster'))), S = null, sig = '', cardSig = '', age = 0, poll = 0, scale = 1, trigUp = false, trigT = 1, hover = null, away = 0;
   const hands = [0, 1].map(() => ({ key: null, armed: false, t: 0, prev: new V3(), has: false })), tip = new V3(), inv = new THREE.Matrix4(), v = new V3(), hit = new V3(), ro = new V3(), rd = new V3(), fwd = new V3(), hp = new V3(), Y = new V3(0, 1, 0);
   const say = (name, gain, rate) => { if (audio) { try { audio.play(name, { pos: group.position.clone(), gain, rate }); } catch { /* no sound is fine */ } } };
   const volume = () => Math.max(0, Math.min(10, Math.round(settings.get('volume') ?? 6)));
-  function mainLabel() {
-    const m = mons[sel], name = m ? String(m.name).toUpperCase() : 'MONSTER'; if (S.isMonster && m && m.id === S.kind) return { on: true, text: 'BACK TO GORILLA', act: 'gorilla' };
-    if (!S.canBecome) return { on: false, text: 'NOT RIGHT NOW', sub: String(S.reason || 'WAIT A MOMENT').toUpperCase() };
-    return S.isMonster ? { on: true, text: 'SWITCH MONSTER', sub: 'BE ' + name, act: 'become' } : { on: true, text: 'BE THE MONSTER', sub: 'YOU WILL BE ' + name + '. NO OTHER MONSTERS', act: 'become' };
-  }
   let main = null;
+  const extra = () => { const t = progress.toNext(), lvl = progress.level(), next = mons.filter(m => progress.needs(m.id) > lvl).sort((a, b) => progress.needs(a.id) - progress.needs(b.id))[0];
+    return { gore: settings.get('gore'), mic: settings.get('mic') !== false, voice: S.voice || 'off', level: lvl, have: t.have, need: t.need, next: next ? { name: String(next.name).toUpperCase(), lvl: progress.needs(next.id) } : null }; };
   function refresh() {
-    S = getState(); if (S.monsters && S.monsters.length) mons = S.monsters; const c = (S.isMonster ? S.kind : '') + '|' + mons.map(m => m.id + (arts[m.id] ? 1 : 0)).join(); if (c !== cardSig) { cardSig = c; const g = cc.getContext('2d'); g.clearRect(0, 0, cc.width, cc.height); mons.slice(0, 3).forEach((m, i) => drawCard(g, i * CARD_PX[0], m, arts[m.id], S.isMonster && S.kind === m.id, 40 + i)); g.fillStyle = '#fff'; g.fillRect(cc.width - 10, 0, 10, cc.height); cardTex.needsUpdate = true; }
-    main = mainLabel(); const n = main.text + main.sub + main.on + volume(); if (n !== sig) { sig = n; drawControls(sc, S, volume(), main); ctlTex.needsUpdate = true; }
+    S = getState(); if (S.monsters && S.monsters.length) mons = S.monsters;
+    const st = mons.slice(0, 3).map(m => ({ you: S.isMonster && S.kind === m.id, pick: S.inPick === m.id, locked: !progress.isUnlocked(m.id), need: progress.needs(m.id) }));
+    const c = st.map(q => +q.you + '' + +q.pick + +q.locked + q.need).join() + '|' + mons.map(m => m.id + (arts[m.id] ? 1 : 0)).join();
+    if (c !== cardSig) { cardSig = c; const g = cc.getContext('2d'); g.clearRect(0, 0, cc.width, cc.height); mons.slice(0, 3).forEach((m, i) => drawCard(g, i * CARD_PX[0], m, arts[m.id], st[i], 40 + i)); g.fillStyle = '#fff'; g.fillRect(cc.width - 10, 0, 10, cc.height); cardTex.needsUpdate = true; }
+    main = menuMain(S, mons[sel]); const X = extra(), n = [main.text, main.sub, main.on, volume(), X.gore, X.mic, X.voice, X.level, X.have, X.need, X.next && X.next.lvl].join('|'); if (n !== sig) { sig = n; drawControls(sc, S, volume(), main, X); ctlTex.needsUpdate = true; }
   }
   for (const m of mons) { const im = new Image(); im.onload = () => { arts[m.id] = im; refresh(); }; im.src = new URL('../assets/portrait_' + m.id + '.webp', import.meta.url).href; }
-  if (settings.on) settings.on('volume', () => { if (S) refresh(); });
+  if (settings.on) for (const k of ['volume', 'gore', 'mic']) settings.on(k, () => { if (S) refresh(); });
+  progress.on(() => { if (S) refresh(); });
   refresh();
 
-  // CLOSE and GO TO THE STUMP need a short press-and-rest by finger, so a hand on its way to the panel can't trip them.
-  const HOLD = .22, slow = it => it.id === 'close' || it.id === 'stump';
+  // CLOSE, GO TO THE STUMP, the gore levels and the mic need a short press-and-rest by finger, so a hand on its way up
+  // to the panel can't trip them.
+  const HOLD = .22, slow = it => it.id === 'close' || it.id === 'stump' || it.id === 'mic' || !!it.gore;
   function fire(it) {
     if (it.cool > 0) return; it.cool = it.id === 'minus' || it.id === 'plus' ? .12 : .35; say('key', .9, it.id === 'main' ? .8 : 1);
-    if (it.card !== undefined) { if (it.card < mons.length) { sel = it.card; refresh(); } }
+    if (it.card !== undefined) { if (it.card < mons.length) { sel = it.card; settings.set('pickMonster', mons[sel].id); refresh(); } }
+    else if (it.gore) { settings.set('gore', it.gore); refresh(); }
+    else if (it.id === 'mic') { settings.set('mic', settings.get('mic') === false); refresh(); }
     else if (it.id === 'minus' || it.id === 'plus') { const n = volume() + (it.id === 'plus' ? 1 : -1); if (n >= 0 && n <= 10) settings.set('volume', n); refresh(); }
     else if (it.id === 'close') close(); else if (it.id === 'stump') { onStump && onStump(); }
-    else if (it.id === 'main') { refresh(); if (main.act === 'gorilla') onGorilla && onGorilla(); else if (main.act === 'become' && mons[sel]) onBecome && onBecome(mons[sel].id); }
+    else if (it.id === 'main') { refresh(); if (main.act === 'gorilla') onGorilla && onGorilla(); else if (main.act === 'become' && mons[sel]) onBecome && onBecome(mons[sel].id); else say('key', .6, .55); }
   }
   // straight ahead, a little below the eyes, facing you; nearer (and smaller) if a wall is in the way, or turned to the clearest side
   function open(headPos, headQuat) {
@@ -139,7 +190,7 @@ export function createMenu({ scene, settings, audio, getState, onBecome, onGoril
     const D = Math.max(.36, Math.min(DIST, best - .05)); fwd.applyAxisAngle(Y, yaw); scale = D / DIST; group.scale.setScalar(scale); group.position.copy(headPos).addScaledVector(fwd, D); group.position.y -= DROP * scale;
     if (cast) { rd.set(0, -1, 0); v.set(group.position.x, headPos.y, group.position.z); const h = cast(v, rd, 1.6); if (h) group.position.y = Math.max(group.position.y, headPos.y - h.distance + (H / 2 + .05) * scale); } // crouching: rest on the floor instead of sinking into it
     hp.copy(headPos); hp.y -= .03; group.up.set(0, 1, 0); group.lookAt(hp); group.updateMatrixWorld(true);
-    refresh(); const i = mons.findIndex(m => m.id === S.kind); if (S.isMonster && i >= 0) { sel = i; refresh(); }
+    refresh(); const i = mons.findIndex(m => m.id === (S.isMonster ? S.kind : S.inPick)); if (i >= 0 && i !== sel) { sel = i; refresh(); }
     isOpen = group.visible = true; age = 0; away = 0; trigUp = false; hover = null; for (const h of hands) { h.key = null; h.armed = false; h.has = false; h.t = 0; h.rest = 0; } for (const it of items) { it.d = it.want = it.auto = it.cool = 0; it.down = false; } say('menu_open', .8); update(0, null, null);
   }
   function close() { if (!isOpen) return; isOpen = group.visible = false; beam.visible = dot.visible = false; }

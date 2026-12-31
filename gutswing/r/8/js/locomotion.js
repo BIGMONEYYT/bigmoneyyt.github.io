@@ -260,6 +260,7 @@ export class Locomotion {
     this.average = new Vector3();    // Unity: denormalizedVelocityAverage
     this.localHead = new Vector3(0, 1.5, 0); this.localHeadRotation = new Quaternion();
     this.onTouch = null;             // (side, speed, surface, point, normal)
+    this.held = null;                // Vector3 while a monster has this player in its fist: where the head belongs (set every frame by modes.js)
     this.ready = false;
     this._lastLocalHead = new Vector3();
     this._end = new Vector3(); this._info = new Hit(); this._inner = new Hit();
@@ -357,6 +358,7 @@ export class Locomotion {
     this._lastLocalHead.copy(this.localHead);
     const dt = Math.max(realDt, 0.001);
     this._trackHand(this.left, dt); this._trackHand(this.right, dt);
+    if (this.held && Number.isFinite(this.held.x + this.held.y + this.held.z)) { this._carried(dt); return; }
     this._fixedUpdates(realDt);
     this._simHead.copy(this.localHead); this._simHeadRotation.copy(this.localHeadRotation); // physics sees the last frame's tracking
     this._refresh();
@@ -365,6 +367,14 @@ export class Locomotion {
     if (!Number.isFinite(this.position.x + this.position.y + this.position.z + this.velocity.x + this.velocity.y + this.velocity.z)) {
       this.velocity.set(0, 0, 0); this.position.copy(this._safe || this.lastPosition); this.resetHistories();
     } else { (this._safe ||= new Vector3()).copy(this.position); }
+  }
+  // Carried in a monster's fist: no physics and no pushing off anything, the body just follows the fist (eased, as the
+  // fist arrives at 20 Hz) and the arms stay free to struggle. Not part of the Player.cs port; nothing here runs otherwise.
+  _carried(dt) {
+    const d = this._ta.subVectors(this.held, this.head).multiplyScalar(Math.min(1, dt * 14)); this.position.add(d);
+    this.velocity.copy(d).multiplyScalar(1 / dt); if (this.velocity.lengthSq() > 144) this.velocity.setLength(12); this._refresh();
+    for (const h of [this.left, this.right]) { this.handTarget(h, h.last); h.wasTouching = h.touching = false; }
+    this.lastHead.copy(this.head); this._storeVelocities(dt);
   }
   _trackHand(hand, dt) { // speed of the real hand, for hits, sounds and haptics
     hand._d.subVectors(hand.local, hand._prev).applyQuaternion(this.rotation); // this frame's hand motion, for _gain

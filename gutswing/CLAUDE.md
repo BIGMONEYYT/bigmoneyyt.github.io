@@ -19,3 +19,5 @@
 - Monster looks/sounds: js/monsterfx.js (2 draw calls), gore.monsterKill per killer. Bone Guy texture and portraits were regraded in 2D (tools/chars/u7_regrade.py) because the sculpt pipeline needs scipy/pymeshlab/xatlas/Chrome.
 - locomotion.js `held` (being carried by a monster) is the only non-port code there. Player-monster jump boosts: Bone 1.25/10.3, Knuckle 1.12/9.0, Fire 1.2/9.8; apes unchanged.
 - Effects travel as {...d, k}: never name a data field `k` (r/6 lost hit effects on guests because of it; hit knock-back is now `kb`).
+- r/8 (Dec 31): CASUAL NPC monsters are hunters (bots.js HUNT table, MonsterNPC._hunt): they find you fast, chase about running speed, search, and grab with the GRAB numbers (_npcGrabStep, synced through _btmRow().g). Hands only thud them (fx 'thud'); Rot's monster still takes punches.
+- Bombs (r/8 on): js/bombs.js (BombSim on the host, BombView on every headset; BOMB table) and js/bombfx.js (looks, 3 draw calls). 4 per map in CASUAL only, grip to pick up, open the hand to throw, 3.2 m blast kills NPC monsters for 60 s (NPC_BACK) and knocks apes. modes.js reaches them only through bombCall and the hooks marked BOMBS.
