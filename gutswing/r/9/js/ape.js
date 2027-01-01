@@ -181,7 +181,25 @@ export function gripQuat(out, side, fingers, palmNormal) {
 // ------------------------------------------------------------------ assets
 let CLEAN = null, ROT = null, loading = null;
 const loadPx = n => loadTex(n, true).then(t => { t.magFilter = THREE.NearestFilter; return t; });
-export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot'), loadPx('ape_px_c.webp'), loadPx('rot_px_c.webp')]).then(([a, b, pa, pb]) => { CLEAN = prep(a); ROT = prep(b); CLEAN.px = pa; ROT.px = pb; }); }
+export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot'), loadPx('ape_px_c.webp'), loadPx('rot_px_c.webp')]).then(([a, b, pa, pb]) => { CLEAN = wristChain(prep(a)); ROT = wristChain(prep(b)); CLEAN.px = pa; ROT.px = pb; }); }
+// Wrist mend (r/9, user: "the hand is only partially connected to the arm"). The wrist is bent ~90 degrees in almost every
+// pose (knuckle-walking hands), and its skin was a plain linear blend of two bones that far apart (fore3 and hand): the blend
+// band pinched to a thin neck and its inner side folded through itself, so the hand looked stuck on the side of the arm.
+// Fix at load time, without touching the asset: WRIST_K extra bones per side sit between fore3 and hand, all pivoting on the
+// wrist, each turned part of the way (slerp). A vertex's fore3+hand weight is handed to the two chain bones either side of
+// its hand share, so the bend is spread evenly over the same band. Bind pose, vertices outside the band and the look are unchanged.
+const WRIST_K = 3;
+function wristChain(A) {
+  const nb = A.head.bones.length, I = A.I, si = A.at.skinIndex.array, sw = A.at.skinWeight.array, n = si.length / 4, ids = o => Array.from({ length: WRIST_K }, (_, k) => nb + o + k);
+  A.WR = { R: ids(0), L: ids(WRIST_K) };
+  for (const s of ['R', 'L']) {
+    const f3 = I['fore3' + s], h = I['hand' + s], ch = [f3, ...A.WR[s], h];
+    for (let v = 0; v < n; v++) { const o = v * 4; let jf = -1, jh = -1; for (let k = 0; k < 4; k++) { if (!sw[o + k]) continue; if (si[o + k] === f3) jf = k; else if (si[o + k] === h) jh = k; }
+      if (jf < 0 || jh < 0) continue; const c = sw[o + jf] + sw[o + jh], x = sw[o + jh] / c * (WRIST_K + 1), seg = Math.min(WRIST_K, Math.floor(x)), u = x - seg, wa = Math.round(c * (1 - u));
+      si[o + jf] = ch[seg]; sw[o + jf] = wa; si[o + jh] = ch[Math.min(seg + 1, WRIST_K + 1)]; sw[o + jh] = c - wa; }
+  }
+  A.at.skinIndex.needsUpdate = true; A.at.skinWeight.needsUpdate = true; A.nBones = nb + 2 * WRIST_K; return A;
+}
 export function prep(A) {
   const h = A.head, I = {}; h.bones.forEach((b, i) => I[b] = i); A.I = I; A.J = h.joints.map(j => new V3().fromArray(j)); A.fn = Object.keys(h.fing);
   A.pivot = h.pivot ? new V3().fromArray(h.pivot) : new V3();
@@ -231,7 +249,7 @@ export function createApe({ color = 0x8a4b22, local = false } = {}) {
 /** def: {name, assets():[main, infected?], mats:[material options], color?, curl?, elbow?:'high', lod?} */
 export function createBody(def, { color, local = false } = {}) {
   const [CLEAN, ROT] = def.assets(), group = new THREE.Group(); group.name = def.name;
-  const rig = makeRig(CLEAN.head.bones.length), M = rig.M, curlMax = def.curl || CURL, fnames = CLEAN.fn, lk = def.lod || 1;
+  const rig = makeRig(CLEAN.nBones || CLEAN.head.bones.length), M = rig.M, curlMax = def.curl || CURL, fnames = CLEAN.fn, lk = def.lod || 1;
   const mats = [creatureMaterial(CLEAN, def.mats[0])]; if (ROT) mats.push(creatureMaterial(ROT, def.mats[1]));
   const px = !!(def.px && CLEAN.px), pxm = px ? mats.map((m, i) => creatureMaterial(i ? ROT : CLEAN, { ...def.mats[i], px: true, U: m.userData.U })) : null;
   const matFor = i => px ? [mats[i], pxm[i]] : mats[i];
@@ -313,9 +331,13 @@ export function createBody(def, { color, local = false } = {}) {
     const ka = ar.ka;
     _qt.setFromAxisAngle(K.A, T0 * .48); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
     _qt.setFromAxisAngle(K.A, T0 * .70); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore2], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
-    _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75));
+    _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75)); const r3 = gr * (1 + (slim - 1) * .75); _wq3.copy(_qr);
     let sq = 0; if (def.clench) { sq = sstep(.62, .98, ar.curl.m) * def.clench; if (sq > .001) { _g.copy(K.N).applyQuaternion(Qhand); _q.setFromAxisAngle(_g, .05 * sq * Math.sin(st.t * 39 + sg)); Qhand.premultiply(_q); } }
-    boneMat(M[b.hand], P, Qhand, K.palm, K.F, gr * (1 + .10 * sq), gr * (1 + .16 * sq));
+    // a regrowing hand grows out of the wrist (it used to shrink towards the palm and float up to 6 cm off the forearm's end)
+    if (gr !== 1) boneMat(M[b.hand], W, Qhand, K.W, K.F, gr * (1 + .10 * sq), gr * (1 + .16 * sq)); else boneMat(M[b.hand], P, Qhand, K.palm, K.F, 1 + .10 * sq, 1 + .16 * sq);
+    if (A.WR) { // wrist chain: each bone turned t of the way from the forearm's end to the hand, pivoting where both put the wrist
+      const wr = A.WR[sg > 0 ? 'R' : 'L'], kh = gr * (1 + .10 * sq), rh = gr * (1 + .16 * sq); _wh.copy(K.W).applyMatrix4(M[b.hand]);
+      for (let j = 0; j < wr.length; j++) { const t = (j + 1) / (wr.length + 1); _wq.copy(_wq3).slerp(Qhand, t); _wp.copy(W).lerp(_wh, t); boneMat(M[wr[j]], _wp, _wq, K.W, K.A, ka + (kh - ka) * t, r3 + (rh - r3) * t); } }
     // ---- fingers
     const flat = plant * .14 * (1 - sstep(.07, .16, P.y - floorY)); const fi = fingers, cu = ar.curl, a = damp(26, dt), cl = st.sev[ar.side] ? .45 : 1;
     cu.i += (clamp(fi ? fi.index ?? 0 : .15, 0, 1) - cu.i) * a; cu.m += (clamp(fi ? fi.grip ?? 0 : .2, 0, 1) - cu.m) * a; cu.t += (clamp(fi ? fi.thumb ?? 0 : .2, 0, 1) - cu.t) * a; cu.r = cu.m;
@@ -415,3 +437,4 @@ export function createBody(def, { color, local = false } = {}) {
 }
 const HANG = 1.3, BOTTOM = .483, SIDES = ['left', 'right'], ZERO = new V3(), FWD = new V3(0, 0, 1), _col = new THREE.Color();
 const _x = new V3(), _y = new V3(), _z = new V3(), _qs = new Q4(), _qt = new Q4(), _qr = new Q4();
+const _wq = new Q4(), _wq3 = new Q4(), _wp = new V3(), _wh = new V3();

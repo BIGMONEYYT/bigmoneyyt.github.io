@@ -4,12 +4,13 @@
 //   Game       : picks which of the two this headset is running and feeds them.
 // Your own hits are always *requests*: the host checks them, then tells everyone what happened.
 import { Vector3, Quaternion, Sprite, SpriteMaterial, CanvasTexture, SRGBColorSpace } from 'three';
-import { NavGraph, Bot, MonsterNPC, makeFighter, BOTS_ENABLED, FILL_TO } from './bots.js';
+import { NavGraph, Bot, MonsterNPC, makeFighter, BOTS_ENABLED, FILL_TO, HUNT } from './bots.js';
 import { Hit } from './locomotion.js';
 import { gripQuat } from './ape.js';
 import { MONSTERS } from './monster.js';
 import * as MFX from './monsterfx.js'; // namespace import: a part that is not there yet is undefined, not a failed load
 import { progress, LEVELS } from './progress.js';
+import * as BOMBS from './bombs.js'; // CASUAL bombs: BombSim on the host, BombView everywhere
 
 const ROSTER = [ // name, colour, traits
   ['UNCLE FEMUR', 0x6b4a2f, { skill: 0.92, nerve: 0.8, climber: 0.3 }], ['GRISTLE', 0x7d8a3a, { skill: 0.78, nerve: 0.5, climber: 0.9 }],
@@ -19,6 +20,7 @@ const ROSTER = [ // name, colour, traits
 const SLAP = 2.4, HEAVY = 5.2, IT_COLOR = 0xc3160c, HOLD_FOR = 8;
 const F = { INF: 1, IT: 2, DEAD: 4, OUT: 8, CL: 16, CR: 32, SAFE: 64, TURNING: 128, HID: 256, CAUGHT: 512 };
 const PLAYER_HP = 6, AWAY = 18; // heavy hits a player's monster takes; how far off NPC monsters first appear
+const NPC_BACK = BOMBS.BOMB ? BOMBS.BOMB.monsterBack : 60; // seconds a CASUAL map monster stays gone once a bomb blows it apart (bombs.js BOMB.monsterBack), then it wakes away from everybody
 // Be the Monster rounds (CASUAL only): seconds of each phase, Stump time that costs the survive XP, real players a round
 // needs before it pays XP, and how much less likely last round's monster is to be picked again.
 const BTM = { pick: 5, hunt: 180, over: 8, camp: 20, players: 2, again: 0.35 };
@@ -37,6 +39,10 @@ const FLAME = MFX.FLAME || { speed: 11, range: 16, cooldown: 5, radius: (s) => 0
 const CRUSH = MFX.CRUSH || { radius: (s) => 1.2 + 1.8 * s, cooldown: 4 };
 const SLAM = { from: 4.2, to: 10 }, BIG_FLAME = 0.75, SIDES = ['left', 'right'];
 const DENS = [['forest', 'knucklewright'], ['forest', 'tallow'], ['ward', 'choirmaw'], ['ward', 'tallow']];
+// Be the Monster maps (update 9): any monster hunts in either. A volunteer's map is where their round happens.
+export const MAPS = ['forest', 'ward'], MAP_NAME = { forest: 'THE FOREST', ward: 'THE WARD' }, MAP_SAY = { forest: 'the forest', ward: 'the Ward' };
+const isMap = (m) => MAPS.includes(m);
+export const homeMap = (kind) => { const h = monsterInfo(kind) && monsterInfo(kind).home; return isMap(h) ? h : 'forest'; }; // Fire Guy lives in both: the forest unless asked
 export const monsterInfo = (id) => MONSTERS.find((m) => m.id === id) || null;
 export const MODES = {
   CASUAL: { area: 'lobby', name: 'CASUAL', blurb: 'No rules. Things live outside the Stump.' },
@@ -69,7 +75,7 @@ export class HostSim {
     this.gens = this.world.generators.map((g, i) => ({ pos: g.pos, i, progress: 0, on: false, user: null, node: this.graph.nearest(_a.copy(g.pos).setY(g.pos.y + 0.4), 4, false, flat) }));
     this.exits = this.world.exits.map((x) => ({ pos: x.pos, node: this.graph.nearest(_a.copy(x.pos).setY(x.pos.y + 0.4), 5, false, flat) }));
     this.exitsOpen = false; this.exitT = 0; this.prey = []; this.held = new Map(); this.stats = { hits: 0, refused: 0, severs: 0, bursts: 0, tags: 0, rounds: 0, rescues: 0, npcHits: 0, npcBursts: 0, grabs: 0, slams: 0, flames: 0, hunts: 0 };
-    this.btm = this._btm0(); this.grabs = []; this.flames = []; this.flameN = 0;
+    this.btm = this._btm0(); this.grabs = []; this.flames = []; this.flameN = 0; this.bombs = BOMBS.BombSim ? new BOMBS.BombSim(this) : null;
     if (saved && MODES[saved.mode]) this._restore(saved); else { this.start('CASUAL', true); }
   }
 
@@ -109,7 +115,7 @@ export class HostSim {
     for (const m of [...this.mons]) if (!want.some((w) => w[0] === m.id && w[2] === m.mk)) { this.mons.splice(this.mons.indexOf(m), 1); this.ents.delete(m.id); for (const b of this.list) if (b.isBot) b.mem.delete(m.id); this.dirty = true; }
     for (const [id, area, mk] of want) {
       if (this.ents.has(id)) continue; const m = new MonsterNPC(this.graph, monsterInfo(mk), area);
-      m.id = id; m.cool = new Map(); m.itTime = 0; m.lured = -1; this._leash(m); if (id === 'm') m.starve(); m.pos.set(0, -50, 0); this.ents.set(id, m); this.mons.push(m); this.dirty = true;
+      m.id = id; m.cool = new Map(); m.itTime = 0; m.lured = -1; this._leash(m); if (id === 'm') m.starve(); else m.hunt(); m.pos.set(0, -50, 0); this.ents.set(id, m); this.mons.push(m); this.dirty = true;
     }
   }
   _awayNode(m) { // a floor in its own map, far from everybody and out of their sight if there is such a place
@@ -124,7 +130,7 @@ export class HostSim {
   }
   _wake(m) { const n = this._awayNode(m); if (n < 0) return; m.dead = false; m.hurt = 0; m.mem.clear(); m.calm(); m.stun = 0; m.needsRescue = false; m.protect = 0; m.goal.type = 'wander'; m.place(n); m.awake = true; this.dirty = true; }
   _runMonsters(dt) {
-    if (!this.mons.length) return;
+    this._npcGrabStep(dt); if (!this.mons.length) return;
     for (const a of ['forest', 'ward']) { let here = false; for (const e of this.list) if (e.isPlayer && e.poseOk && this.world.areaAt(e.pos) === a) here = true; this.vacant[a] = here ? 0 : this.vacant[a] + dt; }
     const rot = this.mode === 'ROT', quiet = rot && (this.phase !== 'play' || this.phaseT < 6), think = (this.beat -= dt) <= 0; if (think) this.beat = 0.1;
     for (const m of this.mons) {
@@ -135,16 +141,25 @@ export class HostSim {
       if (m.hurt > 0 && this.now - m.hurtAt > 30) { m.hurt--; m.hurtAt = this.now; }
       const say = (what) => this.emit(what, { a: m.id, p: arr(m.pos) });
       if (think) {
+        if (m.hunter) { const d = m.prey ? m.pos.distanceTo(m.prey.pos) : 0; m.second = !!m.prey && this.mons.some((o) => o !== m && o.hunter && o.awake && !o.dead && o.mood === 'chase' && o.prey === m.prey && o.pos.distanceTo(o.prey.pos) < d); } // two on one ape: only the nearer runs flat out
         m.sense(this.list);
-        m.think(0.1, () => (quiet ? null : this._pick(m, (e) => this._edible(m, e), (e) => (e.protect > 0 ? 8 : 0))), (k) => this._go(m, 'chase', k), () => this._lure(m), say);
+        m.think(0.1, () => (quiet ? null : this._pick(m, (e) => this._edible(m, e) && !(m.hunter && e.heldBy && e.heldBy.m !== m), (e) => (e.protect > 0 ? 8 : 0))), (k) => this._go(m, 'chase', k), () => this._lure(m), say);
       }
-      m.update(dt); m.act(dt, (p) => this.graph.clear(m.pos, p, 0.12), say); this._npcPowers(m, dt); this._botHits(m);
+      if (m.holding && !this.grabs.some((g) => g.m === m)) m.letGo('gone'); // a bomb, a mode change: whatever it held is gone
+      m.update(dt); m.act(dt, (p) => this.graph.clear(m.pos, p, 0.12), say); this._npcPowers(m, dt);
+      if (m.hunter) { this._npcGrabTry(m); this._npcHits(m); } else this._botHits(m);
       if (m.needsRescue || m.pos.y < this.world.killY) { m.awake = false; m.needsRescue = false; this.stats.rescues++; this.dirty = true; }
     }
   }
   _edible(m, e) { return !e.dead && !e.escaped && !e.mk && !(this.mode === 'ROT' && e.infected) && !this.game.inStump(e.pos); }
   _lure(m) { // in Rot it is drawn to noise: a generator coming on, somebody cranking
     if (m.lured >= 0 && this.now < m.lureT && m.node !== m.lured) return m.lured; m.lured = -1;
+    if (m.hunter) { // a CASUAL hunter smells the nearest ape in its map and heads there; its eyes and ears do the rest
+      if (this.now < (m.nextEar ??= this.now + rand(1, 2.5))) return -1; m.nextEar = this.now + rand(HUNT.scent[0], HUNT.scent[1]);
+      let e = null, bd = 1e9; for (const o of this.list) if (this._edible(m, o) && !o.heldBy && this.world.areaAt(o.pos) === m.homeArea && (!o.isPlayer || o.poseOk)) { const d = o.pos.distanceTo(m.pos); if (d < bd) { bd = d; e = o; } }
+      if (!e) return -1; const r = Math.min(4, bd * 0.15), w = rand(0, 6.28); _c.set(e.pos.x + Math.cos(w) * r, e.pos.y, e.pos.z + Math.sin(w) * r);
+      m.lured = this.graph.nearest(_c, 6, false, (i) => !m.ban(i) && this.graph.comp[i] === this.graph.comp[m.node]); m.lureT = this.now + 6; return m.lured;
+    }
     if (this.mode !== 'ROT') { // now and then it drifts towards where somebody is, never straight at them
       if (this.now < (m.nextEar ??= this.now + rand(6, 14))) return -1; m.nextEar = this.now + rand(14, 26);
       const l = this.list.filter((e) => this._edible(m, e) && this.world.areaAt(e.pos) === m.homeArea); if (!l.length) return -1;
@@ -155,27 +170,65 @@ export class HostSim {
     if (this.now > (m.nextEar || 0)) { m.nextEar = this.now + 9; const busy = this.gens.filter((x) => !x.on && x.user && x.node >= 0); if (busy.length && Math.random() < 0.6) { m.lured = pick(busy).node; m.lureT = this.now + 20; return m.lured; } }
     return -1;
   }
+  // CASUAL hunters' hands. A reaching hand (h.grip) that gets within GRAB.reach of an ape's body takes hold; the fist then
+  // overpowers in GRAB.hold[kind] seconds unless the ape shakes free (GRAB.free[kind]), the same numbers as a player's monster.
+  _npcGrabTry(m) {
+    if (m.holding || m.dead || !m.awake) return;
+    for (const side of SIDES) {
+      const h = m.hands[side]; if (!h.grip || h.strike <= 0) continue; let best = null, bd = 1e9; const r = GRAB.reach + GRAB.slack;
+      for (const v of this.list) {
+        if (!this._edible(m, v) || v.heldBy || v.caught || v.protect > 0 || (v.isPlayer && !v.poseOk) || this.now < (v.grabSafe || 0) || h.pos.distanceToSquared(v.pos) > 1.5) continue;
+        const d = bodyDist2(h.pos, v.pos); if (d < r * r && d < bd) { bd = d; best = v; }
+      }
+      if (!best) continue; const g = { m, v: best, side, t: 0, shake: 0 }; best.heldBy = g; this.grabs.push(g); this.stats.grabs++; m.grabbed(side, best);
+      this.emit('grab', { a: m.id, v: best.id, side, p: arr(h.pos), mk: m.mk }); this.dirty = true; return;
+    }
+  }
+  _npcGrabStep(dt) {
+    for (const g of [...this.grabs]) {
+      const { m, v, side } = g; if (!m.npc) continue;
+      if (m.dead || !m.awake || this.mode !== 'CASUAL' || !this.ents.has(m.id) || !this.ents.has(v.id) || v.dead || v.escaped || this.game.inStump(v.pos)) { this._release(g, 'gone'); m.letGo('gone'); continue; }
+      g.t += dt; if (v.shake) g.shake += (Math.max(0, v.shake.left - GRAB.shake) + Math.max(0, v.shake.right - GRAB.shake)) * dt;
+      if (v.isBot) { v.pos.copy(m.hands[side].pos); v.pos.y += GRAB.lift; v.vel.set(0, 0, 0); }
+      if (g.shake >= GRAB.free[m.mk]) { v.grabSafe = this.now + GRAB.safe; _a.subVectors(v.pos, m.pos).setY(0); if (_a.lengthSq() < 1e-4) _a.set(0, 0, 1); _a.normalize().multiplyScalar(3); _a.y = 2.4; this._release(g, 'struggle', _a); m.letGo('struggle'); continue; }
+      if (g.t >= GRAB.hold[m.mk]) { this._release(g, 'kill'); m.letGo('kill'); m.kills++; m.score++; this.burst(v, _a.subVectors(v.pos, m.pos).normalize(), m); }
+    }
+  }
+  _npcHits(m) { // a hunter's blows and body; a reaching hand grabs instead, and nobody in a fist or just shaken loose is hit
+    for (const v of this.list) {
+      if (v.dead || v.escaped || v.heldBy || this.now < (v.grabSafe || 0) || (v.isPlayer && !v.poseOk) || this.game.inStump(v.pos) || m.pos.distanceToSquared(v.pos) > 4) continue;
+      for (const side of SIDES) { const h = m.hands[side]; if (h.grip || (m.holding && m.holding.side === side) || bodyDist2(h.pos, v.pos) > BIG) continue; _dir.copy(h.vel).sub(v.vel); if (this._contact(m, side, v, _dir.length(), h.pos, _dir)) break; }
+    }
+  }
   // A player asks to be the monster (`kind`) or a gorilla again (null). Only ever in CASUAL; the host's own wish there
   // ends whatever round was on. Asking does not make you the monster: it puts you in the pick for the next Be the
-  // Monster round (asking again with another monster swaps it). null leaves the pick, or gives your round up.
-  become(id, kind) {
+  // Monster round (asking again with another monster or map swaps it). null leaves the pick, or gives your round up.
+  // `map` ('forest' | 'ward') is where their round would be; anything else means the monster's own home.
+  become(id, kind, map) {
     const e = this.ents.get(id); let B = this.btm; if (!e || !e.isPlayer || (kind && !monsterInfo(kind))) return false;
     if (!kind) {
-      if (B.q.delete(id)) this.dirty = true; if (!e.mk) return true;
+      if ((B.qm.delete(id), B.q.delete(id))) this.dirty = true; if (!e.mk) return true;
       if (B.ph === 'hunt' && B.m === id) this._btmEnd('forfeit'); this._unmonster(e); return true;
     }
     if (this.mode !== 'CASUAL') { if (!e.local) { this.emit('refuse', { v: id, why: 'WAIT FOR CASUAL' }); return false; } this.game.settings.set('mode', 'CASUAL'); this.start('CASUAL'); B = this.btm; }
     if (B.m === id && B.ph === 'hunt') return false; if (this.now < (e.changeAt || 0)) return false; e.changeAt = this.now + 0.3;
-    if (B.q.get(id) !== kind) { B.q.set(id, kind); this.dirty = true; } return true;
+    const mp = isMap(map) ? map : null; if (B.q.get(id) !== kind || (B.qm.get(id) || null) !== mp) { B.q.set(id, kind); if (mp) B.qm.set(id, mp); else B.qm.delete(id); this.dirty = true; } return true;
   }
   _unmonster(e, area = 'lobby') { // the round's monster turns back into a gorilla, in the Stump
     e.mk = null; e.dead = false; e.hurt = 0; e.claw.left = e.claw.right = false; e.protect = 3; this._dropGrabs(e, 'gone');
     this._monsters(); this.emit('become', { v: e.id, mk: null }); this._respawnEvent(e, null, area); this.dirty = true;
   }
   toStump(id) { const e = this.ents.get(id); if (!e || !e.isPlayer || e.dead || e.heldBy) return; if (e.mk) this.become(id, null); else { e.protect = 2; this._respawnEvent(e, null, 'lobby'); this.dirty = true; } }
+  // The left menu button (update 9): a quick trip home, only in CASUAL and never out of a hunt you are running from.
+  quickStump(id) {
+    const e = this.ents.get(id), B = this.btm, a = B.ph === 'hunt' && B.apes.get(id); if (!e || !e.isPlayer) return false;
+    const no = (why) => { this.emit('refuse', { v: id, why }); return false; };
+    if (this.mode !== 'CASUAL') return no('ONLY IN CASUAL'); if (e.mk || B.m === id) return no('PRESS MENU TWICE TO GIVE UP'); if (a && !a.c) return no('NO WAY OUT DURING A HUNT');
+    if (e.dead || e.heldBy) return false; this.toStump(id); return true; // from the Be the Monster room too
+  }
   _add(e) { e.itTime = 0; e.protect = 3; e.cool = new Map(); this.ents.set(e.id, e); this.list.push(e); this.dirty = true; }
   _drop(e) {
-    this._dropGrabs(e, 'gone'); if (this.btm.q.delete(e.id)) this.dirty = true; this.ents.delete(e.id); for (const m of this.mons) m.mem.delete(e.id); this.list.splice(this.list.indexOf(e), 1); this.dirty = true; for (const b of this.list) if (b.isBot) b.mem.delete(e.id);
+    this._dropGrabs(e, 'gone'); if ((this.btm.qm.delete(e.id), this.btm.q.delete(e.id))) this.dirty = true; this.ents.delete(e.id); for (const m of this.mons) m.mem.delete(e.id); this.list.splice(this.list.indexOf(e), 1); this.dirty = true; for (const b of this.list) if (b.isBot) b.mem.delete(e.id);
     if (e.it && this.list.length && this.phase !== 'over') this._makeIt(pick(this.list), null);
   }
   _late(e) { // walked in on a round already going
@@ -187,9 +240,9 @@ export class HostSim {
   snapshot() {
     return { v: 1, mode: this.mode, phase: this.phase, pt: +this.phaseT.toFixed(2), time: +this.time.toFixed(2), xo: this.exitsOpen, xt: +this.exitT.toFixed(2), rk: this.mode === 'ROT' ? this.rotKind : null, calm: +(this.calmUntil - this.now).toFixed(1), last: this.lastClean || null,
       gens: this.gens.map((x) => [+x.progress.toFixed(3), x.on ? 1 : 0, x.user ? x.user.id : 0]),
-      ents: [...this.list, ...this.mons].map((e) => [e.id, e.name, e.color, (e.infected ? F.INF : 0) | (e.it ? F.IT : 0) | (e.dead ? F.DEAD : 0) | (e.escaped ? F.OUT : 0) | (e.claw.left ? F.CL : 0) | (e.claw.right ? F.CR : 0) | (e.protect > 0 ? F.SAFE : 0) | (e.pendingRot ? F.TURNING : 0) | (e.npc && !e.awake ? F.HID : 0) | (e.caught ? F.CAUGHT : 0), e.score, +e.itTime.toFixed(1), e.isBot ? 1 : 0, e.mk || 0, e.hurt]), b: this._btmRow() };
+      ents: [...this.list, ...this.mons].map((e) => [e.id, e.name, e.color, (e.infected ? F.INF : 0) | (e.it ? F.IT : 0) | (e.dead ? F.DEAD : 0) | (e.escaped ? F.OUT : 0) | (e.claw.left ? F.CL : 0) | (e.claw.right ? F.CR : 0) | (e.protect > 0 ? F.SAFE : 0) | (e.pendingRot ? F.TURNING : 0) | (e.npc && !e.awake ? F.HID : 0) | (e.caught ? F.CAUGHT : 0), e.score, +e.itTime.toFixed(1), e.isBot ? 1 : 0, e.mk || 0, e.hurt]), b: this._btmRow(), bm: this.bombs ? this.bombs.snapshot() : [] };
   }
-  _row(e, r) { const f = r[3]; e.infected = !!(f & F.INF); e.it = !!(f & F.IT); e.dead = !!(f & F.DEAD); e.respawn = 1.5; e.escaped = !!(f & F.OUT); e.claw.left = !!(f & F.CL); e.claw.right = !!(f & F.CR); e.pendingRot = !!(f & F.TURNING); e.caught = !!(f & F.CAUGHT); e.score = +r[4] || 0; e.itTime = +r[5] || 0; e.protect = 2; if (monsterInfo(r[7]) && (!e.isPlayer || this.btm.m === e.id)) { e.mk = r[7]; e.hurt = +r[8] || 0; if (e.isPlayer) { const h = monsterInfo(e.mk).home; e.den = h === 'both' ? 'forest' : h; } } this._boost(e); }
+  _row(e, r) { const f = r[3]; e.infected = !!(f & F.INF); e.it = !!(f & F.IT); e.dead = !!(f & F.DEAD); e.respawn = 1.5; e.escaped = !!(f & F.OUT); e.claw.left = !!(f & F.CL); e.claw.right = !!(f & F.CR); e.pendingRot = !!(f & F.TURNING); e.caught = !!(f & F.CAUGHT); e.score = +r[4] || 0; e.itTime = +r[5] || 0; e.protect = 2; if (monsterInfo(r[7]) && (!e.isPlayer || this.btm.m === e.id)) { e.mk = r[7]; e.hurt = +r[8] || 0; if (e.isPlayer) e.den = isMap(this.btm.map) ? this.btm.map : homeMap(e.mk); } this._boost(e); }
   _restore(w) { // the old host left: carry the same round on, and keep everyone's place while they reconnect
     this.mode = w.mode; this.phase = w.phase; this.phaseT = +w.pt || 0; this.time = +w.time || 0; this.exitsOpen = !!w.xo; this.exitT = +w.xt || 0; this.lastClean = w.last; this.rotKind = monsterInfo(w.rk) ? w.rk : null; if (+w.calm > 0) this.calmUntil = +w.calm;
     for (const r of w.ents || []) if (!r[6] && r[0] !== this.game.lastLeft) this.held.set(r[0], r);
@@ -198,7 +251,7 @@ export class HostSim {
     this.syncRoster();
     for (const r of w.ents || []) if (r[6]) { const e = this.ents.get(r[0]); if (!e) continue; this._row(e, r); const p = this.game.view.poseOf(e.id), n = p ? this.graph.nearest(p.head.pos, 6, false, (i) => !e.ban(i)) : -1; if (e.npc) { e.awake = !(r[3] & F.HID) && n >= 0 && !e.dead; if (e.dead) e.respawn = 20; e.protect = 0; } if (n >= 0) e.place(n); }
     if (this.mode === 'TAG' && !this.list.some((e) => e.it) && ![...this.held.values()].some((r) => r[3] & F.IT)) this._makeIt(pick(this.list), null);
-    this._btmRegrab(); this.restored = true; this.dirty = true;
+    this.bombs?.restore(w.bm); this._btmRegrab(); this.restored = true; this.dirty = true;
   }
 
   // --- rounds ---------------------------------------------------------------
@@ -208,7 +261,7 @@ export class HostSim {
     this.phase = mode === 'CASUAL' ? 'play' : this.list.length < 2 ? 'wait' : 'ready';
     for (const x of this.gens) { x.progress = 0; x.on = false; x.user = null; }
     for (const e of this.list) { e.dead = e.escaped = e.infected = e.it = e.pendingRot = false; e.itTime = 0; e.score = 0; e.claw.left = e.claw.right = false; e.grudge = e.play = e.job = null; e.protect = 3; this._boost(e); }
-    this.emit('round', { m: mode, first });
+    this.emit('round', { m: mode, first }); this.bombs?.reset();
     this._monsters(); for (const m of this.mons) { m.awake = false; m.dead = false; m.score = 0; }
     const used = []; for (const e of this.list) if (e.isBot) this._spawnBot(e); else this._respawnEvent(e, used);
     if (this.phase === 'ready') this._deal();
@@ -240,16 +293,16 @@ export class HostSim {
 
   // --- be the monster: rounds in CASUAL --------------------------------------
   // idle -> pick (BTM.pick s, once anybody volunteers) -> hunt (BTM.hunt s) -> over (BTM.over s) -> idle. One monster a round.
-  _btm0() { return { ph: 'idle', t: 0, m: null, k: null, q: new Map(), last: null, real: false, n0: 0, apes: new Map(), end: null, rows: null }; }
+  _btm0() { return { ph: 'idle', t: 0, m: null, k: null, q: new Map(), qm: new Map(), map: null, last: null, real: false, n0: 0, apes: new Map(), end: null, rows: null }; }
   _btmRow() {
-    const B = this.btm; if (B.ph === 'idle' && !B.q.size) return null;
-    return { ph: B.ph, t: +Math.max(0, (PHASE[B.ph] || 0) - B.t).toFixed(1), m: B.m, k: B.k, q: [...B.q], l: B.last, r: B.real ? 1 : 0, n0: B.n0, e: B.end,
+    const B = this.btm; if (B.ph === 'idle' && !B.q.size && !this.grabs.length) return null; // g also carries map monsters' fists
+    return { ph: B.ph, t: +Math.max(0, (PHASE[B.ph] || 0) - B.t).toFixed(1), m: B.m, k: B.k, mp: B.map, q: [...B.q].map(([id, k]) => [id, k, B.qm.get(id) || null]), l: B.last, r: B.real ? 1 : 0, n0: B.n0, e: B.end,
       a: [...B.apes].map(([id, a]) => [id, a.c ? 1 : 0, +a.s.toFixed(1)]), g: this.grabs.map((g) => [g.m.id, g.side === 'left' ? 0 : 1, g.v.id, +g.t.toFixed(2)]) };
   }
   _btmRestore(b) {
     const B = this.btm = this._btm0(); if (!b || typeof b !== 'object' || !PHASE[b.ph]) return;
-    B.ph = b.ph; B.t = Math.max(0, PHASE[b.ph] - (+b.t || 0)); B.m = typeof b.m === 'string' ? b.m : null; B.k = monsterInfo(b.k) ? b.k : null; B.last = b.l || null; B.real = !!b.r; B.n0 = +b.n0 || 0; B.end = b.e || null;
-    for (const r of Array.isArray(b.q) ? b.q : []) if (Array.isArray(r) && monsterInfo(r[1])) B.q.set(r[0], r[1]);
+    B.ph = b.ph; B.t = Math.max(0, PHASE[b.ph] - (+b.t || 0)); B.m = typeof b.m === 'string' ? b.m : null; B.k = monsterInfo(b.k) ? b.k : null; B.map = isMap(b.mp) ? b.mp : null; B.last = b.l || null; B.real = !!b.r; B.n0 = +b.n0 || 0; B.end = b.e || null;
+    for (const r of Array.isArray(b.q) ? b.q : []) if (Array.isArray(r) && monsterInfo(r[1])) { B.q.set(r[0], r[1]); if (isMap(r[2])) B.qm.set(r[0], r[2]); }
     for (const r of Array.isArray(b.a) ? b.a : []) if (Array.isArray(r)) B.apes.set(r[0], { c: !!r[1], s: +r[2] || 0 });
     if (B.ph === 'hunt' && (!B.m || !B.k)) { B.ph = 'over'; B.t = 0; B.end = 'gone'; } B.rows = Array.isArray(b.g) ? b.g : null;
   }
@@ -261,7 +314,7 @@ export class HostSim {
   _btmPhase(ph) { const B = this.btm; B.ph = ph; B.t = 0; this.dirty = true; if (ph !== 'idle') this.emit('btm', { ph, t: PHASE[ph], n: B.q.size }); }
   _btmStep(dt) {
     const B = this.btm; B.t += dt;
-    for (const id of [...B.q.keys()]) if (!this.ents.has(id) && !this.held.has(id)) { B.q.delete(id); this.dirty = true; }
+    for (const id of [...B.q.keys()]) if (!this.ents.has(id) && !this.held.has(id)) { B.q.delete(id); B.qm.delete(id); this.dirty = true; }
     if (B.ph === 'idle') { if (B.q.size) this._btmPhase('pick'); }
     else if (B.ph === 'pick') { if (!B.q.size) this._btmPhase('idle'); else if (B.t >= BTM.pick) this._hunt(); }
     else if (B.ph === 'over') { if (B.t >= BTM.over) this._btmIdle(); }
@@ -275,16 +328,16 @@ export class HostSim {
       if (B.n0 && !B.apes.size) this._btmEnd('empty'); else if (B.apes.size && !left) this._btmEnd('monster'); else if (B.t >= BTM.hunt) this._btmEnd(B.n0 ? 'apes' : 'practice');
     }
   }
-  // The pick: one of the volunteers at random, last round's monster less likely. Everybody else goes into its map.
+  // The pick: one of the volunteers at random, last round's monster less likely. Everybody else goes into the map that volunteer chose.
   _hunt() {
     const B = this.btm, cand = [...B.q].filter(([id]) => { const e = this.ents.get(id); return e && e.isPlayer && !e.dead && !e.heldBy; }); if (!cand.length) return;
     const w = cand.map(([id]) => (id === B.last && cand.length > 1 ? BTM.again : 1)); let r = Math.random() * w.reduce((a, b) => a + b, 0), i = 0; while (i < cand.length - 1 && (r -= w[i]) >= 0) i++;
     const [id, kind] = cand[i], m = this.ents.get(id), info = monsterInfo(kind), apes = this.list.filter((e) => e !== m && e.isPlayer);
     for (const g of [...this.grabs]) this._release(g, 'end'); this.flames.length = 0;
-    B.q.delete(id); B.m = id; B.k = kind; B.last = id; B.ph = 'hunt'; B.t = 0; B.end = null; B.n0 = apes.length; B.real = apes.length + 1 >= BTM.players; B.apes = new Map(apes.map((e) => [e.id, { c: false, s: 0 }]));
-    m.mk = kind; m.dead = false; m.hurt = 0; m.claw.left = m.claw.right = false; m.protect = 3; m.den = info.home === 'both' ? pick(['forest', 'ward']) : info.home; m.flameAt = m.slamAt = -99; m.armed.left = m.armed.right = true;
+    const want = B.qm.get(id); B.q.delete(id); B.qm.delete(id); B.m = id; B.k = kind; B.last = id; B.ph = 'hunt'; B.t = 0; B.end = null; B.n0 = apes.length; B.real = apes.length + 1 >= BTM.players; B.apes = new Map(apes.map((e) => [e.id, { c: false, s: 0 }]));
+    m.mk = kind; m.dead = false; m.hurt = 0; m.claw.left = m.claw.right = false; m.protect = 3; m.den = B.map = isMap(want) ? want : info.home === 'both' ? pick(MAPS) : homeMap(kind); m.flameAt = m.slamAt = -99; m.armed.left = m.armed.right = true;
     for (const e of apes) { e.caught = false; e.dead = false; e.hurt = 0; e.claw.left = e.claw.right = false; e.protect = 3; } this.stats.hunts++;
-    this._monsters(); this.emit('btm', { ph: 'hunt', v: id, mk: kind, t: BTM.hunt, n: apes.length, real: B.real ? 1 : 0 });
+    this._monsters(); this.emit('btm', { ph: 'hunt', v: id, mk: kind, map: B.map, t: BTM.hunt, n: apes.length, real: B.real ? 1 : 0 });
     const used = []; for (const e of apes) this._respawnEvent(e, used, m.den); this._respawnEvent(m, used); this.dirty = true;
   }
   _btmEnd(how) {
@@ -300,7 +353,7 @@ export class HostSim {
   _btmIdle() { // round over: everybody back to the Stump as a gorilla
     const B = this.btm, m = this.ents.get(B.m); if (m && m.mk) this._unmonster(m);
     for (const id of B.apes.keys()) { const e = this.ents.get(id); if (!e) continue; e.caught = false; if (!e.dead) { e.protect = 2; this._respawnEvent(e, null, 'lobby'); } }
-    B.ph = 'idle'; B.t = 0; B.m = B.k = B.end = null; B.apes.clear(); B.n0 = 0; B.real = false; this.dirty = true; this.emit('btm', { ph: 'idle' });
+    B.ph = 'idle'; B.t = 0; B.m = B.k = B.end = B.map = null; B.apes.clear(); B.n0 = 0; B.real = false; this.dirty = true; this.emit('btm', { ph: 'idle' });
   }
   _caught(v, by) { // a monster killed an ape that was in the round: out until the next one
     const B = this.btm, a = B.ph === 'hunt' && by && by.id === B.m && B.apes.get(v.id); if (!a || a.c) return;
@@ -311,7 +364,7 @@ export class HostSim {
   _grabStep(dt) {
     const live = this.btm.ph === 'hunt';
     for (const g of [...this.grabs]) {
-      const { m, v, side } = g;
+      const { m, v, side } = g; if (m.npc) continue; // map monsters' fists: _npcGrabStep
       if (!live || !m.mk || m.dead || v.dead || !this.ents.has(m.id) || !this.ents.has(v.id)) { this._release(g, 'gone'); continue; }
       if (m.pose.fingers[side].grip < GRAB.open) { this._release(g, 'open', m.hvel[side]); continue; }
       g.t += dt; g.shake += (Math.max(0, v.shake.left - GRAB.shake) + Math.max(0, v.shake.right - GRAB.shake)) * dt;
@@ -371,16 +424,16 @@ export class HostSim {
   // The monsters nobody plays use their specials too, but only on prey they can see, and only after a tell:
   // Fire Guy lifts a hand and charges it (0.7 s) before he throws; Knuckle Guy rears a fist up before it comes down.
   _npcPowers(m, dt) {
-    if (m.dead || !m.awake || m.stun > 0 || this.mode !== 'CASUAL') { m.charging = 0; m.slamHand = null; return; } const prey = m.mood === 'chase' && m.prey ? m.knows(m.prey.id) : null;
+    if (m.dead || !m.awake || m.stun > 0 || m.holding || this.mode !== 'CASUAL') { m.charging = 0; m.slamHand = null; return; } const H = m.hunter; const prey = m.mood === 'chase' && m.prey ? m.knows(m.prey.id) : null;
     if (m.mk === 'tallow') {
       if (m.charging > 0) { const h = m.hands.right; h.strike = 0; h.planted = false; h.pos.lerp(_a.copy(m.pos).add(_b.set(0.3, 0.25, 0).applyQuaternion(m.quat)), Math.min(1, dt * 10)); // the hand comes up where you can see it
         if ((m.charging -= dt) > 0) return; m.charging = 0; if (!prey || !prey.visible || !this._target(prey.e, m)) return;
         _c.copy(prey.pos).addScaledVector(prey.vel, Math.min(1.2, prey.dist / FLAME.speed) * m.skill); _c.y -= 0.2; const dir = _c.sub(h.pos).normalize(), from = h.pos.clone().addScaledVector(dir, 0.12);
-        if (this.graph.clear(from, prey.pos)) this._throw(m, from, dir.clone(), rand(0.4, 0.85)); m.flameAt = this.now; return; }
-      if (prey && prey.visible && prey.dist > 4 && prey.dist < 13 && this.now - (m.flameAt ?? -99) > FLAME.cooldown * rand(1.4, 2.4) && this._target(prey.e, m) && this.graph.clear(m.pos, prey.pos)) { m.charging = 0.7; m.flameAt = this.now; this.emit('tell', { a: m.id, p: arr(m.pos) }); }
+        if (this.graph.clear(from, prey.pos)) this._throw(m, from, dir.clone(), m.hunter ? rand(0.35, 0.8) : rand(0.4, 0.85)); /* a hunter throws twice as often, so its big ones (0.75+: an arm) are rarer */ m.flameAt = this.now; return; }
+      if (prey && prey.visible && prey.dist > (H ? 3.5 : 4) && prey.dist < (H ? 15 : 13) && this.now - (m.flameAt ?? -99) > FLAME.cooldown * (H ? rand(1, 1.5) : rand(1.4, 2.4)) && this._target(prey.e, m) && this.graph.clear(m.pos, prey.pos)) { m.charging = H ? 0.55 : 0.7; m.flameAt = this.now; this.emit('tell', { a: m.id, p: arr(m.pos) }); }
     } else if (m.mk === 'knucklewright') {
       const h = m.slamHand; if (h) { if (h.strike > 0) return; m.slamHand = null; _a.copy(h.pos); if (this.game.collider.rayCast(_a.setY(_a.y + 0.3), DOWN, 0.9, _hit)) this._crush(m, _hit.point.clone(), 0.55, true); return; }
-      if (prey && prey.visible && prey.dist < 2.6 && this.now - (m.slamAt ?? -99) > CRUSH.cooldown * rand(1.5, 2.5) && this._target(prey.e, m)) {
+      if (prey && prey.visible && prey.dist < (H ? 3 : 2.6) && this.now - (m.slamAt ?? -99) > CRUSH.cooldown * (H ? rand(1, 1.6) : rand(1.5, 2.5)) && this._target(prey.e, m)) {
         _c.copy(prey.pos).addScaledVector(prey.vel, 0.4); if (!this.game.collider.rayCast(_c, DOWN, 2, _hit)) return; m.slamAt = this.now;
         if (m.strikeAt(_hit.point.clone(), 7.5, 0.5)) { m.slamHand = m.hands.left.strike > 0 && m.hands.left.strikeAt.distanceToSquared(_hit.point) < 1e-6 ? m.hands.left : m.hands.right; this.emit('tell', { a: m.id, p: arr(m.pos) }); }
       }
@@ -432,6 +485,7 @@ export class HostSim {
     else if (this.phase === 'over' && this.phaseT > 15) this.start(this.mode);
     if (this.mode === 'CASUAL') this._btmStep(dt); this._grabStep(dt); this._flameStep(dt);
     this._runMonsters(dt);
+    this.bombs?.update(dt);
   }
   // Where a player is and how fast it and its hands go. shake: each hand's speed against the head, for struggling free.
   _track(e, dt, net) {
@@ -477,19 +531,24 @@ export class HostSim {
       a.cool.set(v.id, this.now + 0.5); a.score++; v.infected = true; v.protect = 1; this._boost(v); this.stats.tags++; this.dirty = true; this.emit('tag', base); return true;
     }
     if (speed < SLAP || v.protect > 0 || a.protect > 2 || this._friends(a, v) || (a.npc && this.phase !== 'play')) return false;
+    if (v.hunter && !a.npc) { // a CASUAL map monster shrugs hands off: a dull thud, a nudge, and now it knows where you are. Only a bomb (burst) stops one
+      a.cool.set(v.id, this.now + 0.42); this.stats.thuds = (this.stats.thuds || 0) + 1; _a.copy(dir).setY(0).multiplyScalar(Math.min(0.12, 0.03 + speed * 0.01)); _b.copy(v.pos).add(_a);
+      if (this.graph.clear(v.pos, _b, 0.15)) { v.shy.add(_a); if (v.shy.length() > 0.6) v.shy.setLength(0.6); } if (a.isPlayer && this._edible(v, a)) v.annoyed(a);
+      this.emit('thud', { a: a.id, v: v.id, side, p: arr(point), d: arr(dir), s: +speed.toFixed(1), mk: v.mk }); return true;
+    }
     a.cool.set(v.id, this.now + 0.42); this.stats.hits++; const power = Math.min(1, speed / 9), hitDir = dir.clone();
     const heavy = speed >= HEAVY || (a.mk && !v.mk) || (this.mode === 'ROT' && a.infected && speed > 3.4), shove = hitDir.clone().multiplyScalar(1.2 + power * 4); shove.y = Math.max(1, dir.y * 3 + 1.4); if (v.mk) shove.multiplyScalar(0.5); if (a.npc) this.stats.npcHits++;
     base.kb = arr(shove); this.emit('hit', base); if (v.npc) { v.knock(shove); if (heavy) v.flinch(); if (!a.mk && v.mood !== 'chase') { v.feel('chase'); v.sulk = 0; } } else if (v.isBot) { v.knock(shove); v.grudge = a; v.grudgeT = 7 + 6 * v.nerve; }
     if (heavy) {
       if (v.mk) { this._dropGrabs(v, 'hit'); v.hurt++; v.hurtAt = this.now; if (v.hurt >= (v.npc ? v.toughness : PLAYER_HP)) { a.kills++; if (this.mode === 'CASUAL') a.score++; this.burst(v, hitDir, a); } }
-      else if (v.claw.left || v.claw.right) { a.kills++; if (this.mode === 'CASUAL') a.score++; this.burst(v, hitDir, a); if (a.npc) { a.feel('feed'); a.full = rand(3.5, 5.5); a.after = 6; } }
-      else { if (a.npc) { a.feel('feed'); a.full = rand(0.7, 1.4); a.after = 1.6; } const s = _a.subVectors(point, v.pos).dot(_b.set(1, 0, 0).applyQuaternion(v.quat)) < 0 ? 'left' : 'right'; v.claw[s] = true; this.stats.severs++; this.emit('sever', { a: a.id, v: v.id, side: s, d: base.d }); }
+      else if (v.claw.left || v.claw.right) { a.kills++; if (this.mode === 'CASUAL') a.score++; this.burst(v, hitDir, a); if (a.hunter) a.fed(); else if (a.npc) { a.feel('feed'); a.full = rand(3.5, 5.5); a.after = 6; } }
+      else { if (a.hunter) a.tasted(); else if (a.npc) { a.feel('feed'); a.full = rand(0.7, 1.4); a.after = 1.6; } const s = _a.subVectors(point, v.pos).dot(_b.set(1, 0, 0).applyQuaternion(v.quat)) < 0 ? 'left' : 'right'; v.claw[s] = true; this.stats.severs++; this.emit('sever', { a: a.id, v: v.id, side: s, d: base.d }); }
       this.dirty = true;
     }
     return true;
   }
   burst(v, dir, by) {
-    if (v.dead) return; v.dead = true; v.respawn = v.npc ? (this.mode === 'ROT' ? 20 : 40) : 3; this.stats.bursts++; if (v.npc) this.stats.npcBursts++; if (this.mode === 'ROT' && !v.infected && !v.mk) v.pendingRot = true;
+    if (v.dead) return; v.dead = true; v.respawn = v.npc ? (this.mode === 'ROT' ? 20 : NPC_BACK) : 3; this.stats.bursts++; if (v.npc) this.stats.npcBursts++; if (this.mode === 'ROT' && !v.infected && !v.mk) v.pendingRot = true;
     this._dropGrabs(v, 'gone'); const mk = by && by.mk && !v.mk ? by.mk : undefined; // a monster's kill gets that monster's gore
     this.emit('burst', { a: by ? by.id : 'm', v: v.id, d: arr(dir), p: arr(v.pos), mk }); this.dirty = true;
     if (mk) this._caught(v, by); else if (v.mk && this.btm.ph === 'hunt' && v.id === this.btm.m) this._btmEnd('down');
@@ -631,7 +690,7 @@ export class ClientView {
       if (v.on !== !!on) { v.on = !!on; w.setOn(v.on); if (v.loop) { v.loop.stop(); v.loop = null; } if (v.on) v.loop = g.audio.loop('generator', { pos: w.pos, gain: 0.5 }); }
     });
     if (this.exitsOpen !== !!S.xo) { this.exitsOpen = !!S.xo; for (const e of g.world.exits) e.setOpen(this.exitsOpen); }
-    this.hud(false);
+    this.hud(false); this.game.bombCall('apply', S.bm);
   }
 
   update(dt) { // every step: poses, my hits, ticking clocks
@@ -695,14 +754,25 @@ export class ClientView {
     }
   }
   _buzz(side, s, ms) { const i = this.game.input; if (side !== 'right') i.pulse('left', s, ms); if (side !== 'left') i.pulse('right', s, ms); }
+  _meet(d) { // the first time a map monster comes for me (or I hit one) this session: tell me how this works, once
+    const g = this.game, a = this.avatars.get(d.a), x = this.avatars.get(d.v), m = a && a.npc && a.mk ? a : x && x.npc && x.mk ? x : null; if (!m) return;
+    if (d.v !== g.myId && d.a !== g.myId && !(m.ok && m.pose.head.pos.distanceTo(g.loco.head) < 22) && !(d.hits || []).some((h) => h[0] === g.myId)) return;
+    this.warned = true; this._later("IT CAN'T BE HURT", 'FIND A BOMB', 3);
+  }
   _name(id) { const a = this.avatars.get(id); return a ? (a.local ? 'YOU' : a.npc ? title(a.mk) : a.name) : 'SOMETHING'; }
   _bloody(id, n) { const a = this.avatars.get(id); if (a) { a.blood = Math.min(1, a.blood + n); a.ape.setBlood(a.blood); } }
 
   // Something happened (host's word). Same code on every headset.
   fx(k, d) {
+    if (typeof k === 'string' && k.startsWith('bomb_')) { this.game.bombCall('fx', k, d); return; }
     const g = this.game, { audio, gore, hud } = g, me = g.myId, V = d.v !== undefined ? this.avatars.get(d.v) : null, mine = d.v === me, color = V ? (V.mk ? monsterInfo(V.mk).color : V.color) : 0x7a5a3a, tag = this.S && this.S.mode === 'TAG';
     const p = finite3(d.p) ? new Vector3().fromArray(d.p) : new Vector3(), dir = finite3(d.d) ? new Vector3().fromArray(d.d) : new Vector3(0, 1, 0);
+    if (!this.warned && this.S && this.S.mode === 'CASUAL' && (k === 'scream' || k === 'grab' || k === 'hit' || k === 'sever' || k === 'thud' || k === 'flamehit' || k === 'crush')) this._meet(d);
     switch (k) {
+      case 'thud': { // a punch on a map monster: nothing happens to it
+        const has = audio.has && audio.has('monster_thud'); audio.play(has ? 'monster_thud' : 'hit', { pos: p, gain: has ? 0.9 : 0.45, rate: has ? rand(0.92, 1.08) : 0.5 });
+        gore.hit(p, dir, 0.12, color, V && V.mk); break;
+      }
       case 'round': gore.clear(); this.game.fxCall('clear'); for (const a of this.avatars.values()) { a.ape.clearWounds(); a.blood = 0; a.ape.setBlood(0); } audio.setHeartbeat(0); if (!d.first && MODES[d.m]) { audio.play('round_start', {}); hud.flash(MODES[d.m].name, MODES[d.m].blurb, 4); } break;
       case 'go': audio.play('tag', {}); break;
       case 'respawn': if (mine) { g.placeMe(d.at); if (d.rot && this.S && this.S.mode === 'ROT') hud.flash('YOU ARE ROTTING', 'Hunt the ones still breathing.', 4); } break;
@@ -735,9 +805,9 @@ export class ClientView {
         if (d.ph === 'pick') { this.queue.length = 0; audio.play('round_start', { gain: 0.6 }); hud.flash('THE PICK', 'Choosing the monster in ' + BTM.pick + '...', 3); }
         else if (d.ph === 'hunt') {
           const m = monsterInfo(d.mk); if (!m) break; this.queue.length = 0; gore.clear(); audio.play('round_start', {}); audio.play('scream', { gain: mine ? 0.7 : 0.6, rate: 0.75 });
-          const left = clock(+d.t || BTM.hunt), what = m.ability === 'flame' ? ' Hold A or X, let go to throw fire.' : m.ability === 'crush' ? ' Make a fist and slam it down to crush.' : '';
-          if (mine) hud.flash('YOU ARE ' + title(m.id), (d.n ? 'Grab them, catch every ape. ' : 'Practice round. ') + left + '.' + what, 5);
-          else hud.flash(this._name(d.v) + ' IS THE MONSTER', title(m.id) + '. Survive ' + left + '. Close fists grab.', 5);
+          const left = clock(+d.t || BTM.hunt), what = m.ability === 'flame' ? ' Hold A or X, let go to throw fire.' : m.ability === 'crush' ? ' Make a fist and slam it down to crush.' : '', where = MAP_NAME[d.map] || 'THE MAPS';
+          if (mine) { hud.flash('YOU ARE ' + title(m.id), (d.n ? 'Catch every ape in ' : 'Practice round in ') + (MAP_SAY[d.map] || 'the maps') + '. ' + left + '.' + what, 5); }
+          else { hud.flash(this._name(d.v) + ' IS THE MONSTER', m.name + ' IS HUNTING IN ' + where, 5); this._later('', 'Survive ' + left + '. Closed fists grab.', 3); }
           if (!d.real && d.n) this._later('', 'Fewer than ' + BTM.players + ' players: no XP this round', 2.5);
         } break;
       }
@@ -754,7 +824,7 @@ export class ClientView {
       case 'reward': { // the host says who earned what; each headset keeps only its own
         if (!mine || !(+d.xp > 0)) break; const r = progress.add(+d.xp, String(d.why || '')); this._later('+' + Math.floor(+d.xp) + ' XP', String(d.why || '').slice(0, 40), 2.6, ['hit', 'tag', 0.4]);
         if (r.levelUp) this._later('LEVEL ' + r.level, 'Keep going.', 2.6, ['level_up', 'round_start']);
-        for (const id of r.unlocked) { const m = monsterInfo(id); if (m) this._later(m.name + ' UNLOCKED', 'Pick it in the menu (left menu button).', 3.4, ['unlock', 'gen_on']); } break;
+        for (const id of r.unlocked) { const m = monsterInfo(id); if (m) this._later(m.name + ' UNLOCKED', 'Pick it in the Be the Monster room.', 3.4, ['unlock', 'gen_on']); } break;
       }
       case 'grab': {
         const A = this.avatars.get(d.a); this.game.fxCall('grab', d.p, d.mk); this._sound('grab_squelch', 'splat', { pos: p, gain: 0.9 }); if (A && A.mk === 'choirmaw') this._sound('bone_rattle', 'ribs_creak', { pos: p, gain: 0.6 });
@@ -821,7 +891,8 @@ export class ClientView {
     else {
       time = clock(t); const meM = B.m === me, inRound = (B.a || []).some((r) => r[0] === me);
       role = meM ? 'THE MONSTER' : f & F.CAUGHT ? 'CAUGHT' : inRound ? 'SURVIVOR' : inPick ? 'IN THE NEXT PICK' : 'NEXT ROUND';
-      line = meM && B.k === 'tallow' ? g.flameLine() : meM && B.k === 'knucklewright' && g.slamWait() > 0 ? 'APES LEFT ' + left + '  SLAM ' + Math.ceil(g.slamWait()) : 'APES LEFT ' + left;
+      const at = B.mp === 'ward' ? 'WARD  ' : B.mp === 'forest' ? 'FOREST  ' : '';
+      line = meM && B.k === 'tallow' ? g.flameLine() : meM && B.k === 'knucklewright' && g.slamWait() > 0 ? 'APES LEFT ' + left + '  SLAM ' + Math.ceil(g.slamWait()) : at + 'APES LEFT ' + left;
     }
     g.hud.set('BE THE MONSTER', time, role, line, force);
   }
@@ -840,10 +911,11 @@ export class Game {
     this.gore.setLevel(this.settings.get('gore')); this.settings.on('gore', (v) => this.gore.setLevel(v));
     this.mfx = null; this.fxSaid = new Set(); this.now = 0; this.lastVel = new Vector3(); this.touch = { left: false, right: false }; this.charge = { side: null, t: 0 }; this.flameAt = this.slamAt = -99;
     try { if (MFX.createMonsterFX) this.mfx = MFX.createMonsterFX({ scene: this.scene, audio: this.audio, gore: this.gore, world: this.world }); } catch (e) { console.warn('monster fx', e); }
+    this.bombView = null; try { if (BOMBS.BombView) this.bombView = new BOMBS.BombView(this); } catch (e) { console.warn('bombs', e); }
     this._pk = { h: new Array(7), l: new Array(7), r: new Array(7), f: new Array(6), m: 0, s: 0 };
     const n = this.net;
     n.on('event', (type, data, from) => {
-      if (this.sim) { if (type === 'hit') this.sim.request(from, data); else if (type === 'become') this.sim.become(from, data && typeof data.mk === 'string' ? data.mk : null); else if (type === 'stump') this.sim.toStump(from); else if (type === 'hello') { this.sim.syncRoster(); this.sim.hello(from); } else if (type === 'slam') this.sim.slam(from, data); else if (type === 'flame') this.sim.flame(from, data); }
+      if (this.sim) { if (type === 'hit') this.sim.request(from, data); else if (type === 'become') this.sim.become(from, data && typeof data.mk === 'string' ? data.mk : null, data && typeof data.map === 'string' ? data.map : null); else if (type === 'home') this.sim.quickStump(from); else if (type === 'stump') this.sim.toStump(from); else if (type === 'hello') { this.sim.syncRoster(); this.sim.hello(from); } else if (type === 'slam') this.sim.slam(from, data); else if (type === 'flame') this.sim.flame(from, data); else if ((type === 'bgrab' || type === 'bthrow') && this.sim.bombs) this.sim.bombs.event(from, type, data); }
       else if (type === 'fx' && data && typeof data.k === 'string') this.show(data.k, data);
     });
     n.on('world', (w) => { if (!this.sim) { this.saved = w; this.view.apply(w); } });
@@ -880,21 +952,33 @@ export class Game {
     for (const k of ['head', 'left', 'right']) { pose[k].pos.copy(a[k].pos); pose[k].quat.copy(a[k].quat); }
     for (const s of ['left', 'right']) { const f = a.fingers[s], t = pose.fingers[s]; t.index = f.index; t.grip = f.grip; t.thumb = f.thumb; } pose.mouth = a.mouth || 0; pose.state = a.state || 0; return true;
   }
-  // --- be the monster: what the menu shows and does ---
+  // --- be the monster: what the monster room shows and does ---
   // Levels and unlocks are this headset's own (progress.js); the round is the host's (S.b).
+  // map: the map this headset would hunt in (its place in the pick, else the last one chosen, else the monster's home);
+  // volunteers: who is in the pick [{id,name,mk,map}] (name 'YOU' for this headset, myId); monsterId: this round's monster;
+  // huntMap: where this round's hunt is; phase / timeLeft: the round.
+  pickMap(kind) { const m = this.settings.get('pickMap'); return isMap(m) ? m : homeMap(kind || this.settings.get('pickMonster')); }
   menuState() {
     const S = this.view.S, my = this.view.mine, isMonster = !!(my && my.mk), ok = !!this.sim || !!(S && S.mode === 'CASUAL'), B = (S && S.mode === 'CASUAL' && S.b) || null, me = this.myId;
     const q = B && Array.isArray(B.q) ? B.q.find((r) => r[0] === me) : null, hunter = B && B.m && B.m !== me && (B.ph === 'hunt' || B.ph === 'over') ? this.view._name(B.m) : null;
     return { isMonster, kind: isMonster ? my.mk : null, canBecome: ok && !!S, reason: ok ? '' : S ? 'WAIT FOR CASUAL' : 'FINDING A ROOM', monsters: MONSTERS,
       phase: B ? B.ph : 'idle', left: Math.max(0, Math.ceil(this.view.bt)), inPick: q ? q[1] : null, hunter, hunterKind: hunter ? B.k : null,
-      level: progress.level(), toNext: progress.toNext(), needs: (id) => progress.needs(id), unlocked: (id) => progress.isUnlocked(id), voice: this.voice ? this.voice.state : 'off' };
+      level: progress.level(), toNext: progress.toNext(), needs: (id) => progress.needs(id), unlocked: (id) => progress.isUnlocked(id), voice: this.voice ? this.voice.state : 'off',
+      map: q ? (isMap(q[2]) ? q[2] : homeMap(q[1])) : this.pickMap(), maps: MAPS, huntMap: B && isMap(B.mp) ? B.mp : null, myId: me, monsterId: (B && B.m) || null, timeLeft: Math.max(0, Math.ceil(this.view.bt)),
+      volunteers: B && Array.isArray(B.q) ? B.q.filter((r) => Array.isArray(r) && monsterInfo(r[1])).map((r) => ({ id: r[0], name: r[0] === me ? 'YOU' : this.view._name(r[0]), mk: r[1], map: isMap(r[2]) ? r[2] : homeMap(r[1]) })) : [] };
   }
   _ask(type, data, act) { if (this.sim) { act(); this.sim.dirty = false; this.view.apply(this.sim.snapshot()); if (this.net.state === 'online') this.net.setWorldState(this.sim.snapshot()); } else if (this.net.state === 'online') this.net.sendEvent(type, data); }
-  become(kind) { if (kind && !progress.isUnlocked(kind)) { this.hud.flash('', 'LOCKED: REACH LEVEL ' + progress.needs(kind), 2.5); return; } this._ask('become', { mk: kind }, () => this.sim.become(this.myId, kind)); } // into the pick (or swap the monster in it)
+  become(kind, map) { // into the pick (or swap the monster or map in it). map: 'forest' | 'ward', else the last map chosen, else its home
+    if (kind && !progress.isUnlocked(kind)) { this.hud.flash('', 'LOCKED: REACH LEVEL ' + progress.needs(kind), 2.5); return; }
+    if (kind && isMap(map)) this.settings.set('pickMap', map); if (kind && monsterInfo(kind)) this.settings.set('pickMonster', kind);
+    const mp = kind ? (isMap(map) ? map : this.pickMap(kind)) : null; this._ask('become', { mk: kind, map: mp }, () => this.sim.become(this.myId, kind, mp));
+  }
   gorilla() { this._ask('become', { mk: null }, () => this.sim.become(this.myId, null)); } // out of the pick, or give the round up
   stump() { this._ask('stump', {}, () => this.sim.toStump(this.myId)); }
+  home() { this._ask('home', {}, () => this.sim.quickStump(this.myId)); } // the left menu button: back to the Stump (CASUAL, not out of a hunt)
   // --- monster looks (monsterfx.js): a failing effect is logged once and never stops the game ---
   fxCall(fn, ...a) { const m = this.mfx; if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...a); } catch (e) { if (!this.fxSaid.has(fn)) { this.fxSaid.add(fn); console.warn('monster fx', fn, e); } return undefined; } }
+  bombCall(fn, ...a) { const b = this.bombView; if (!b || typeof b[fn] !== 'function') return undefined; try { return b[fn](...a); } catch (e) { if (!this.fxSaid.has('bomb ' + fn)) { this.fxSaid.add('bomb ' + fn); console.warn('bombs', fn, e); } return undefined; } }
   fxAttach(kind, body, local) { const h = this.fxCall('attach', kind, body, { local }); return h && typeof h.update === 'function' ? h : null; }
   fxDrop(a) { const h = a.fx; a.fx = null; if (h && h.dispose) try { h.dispose(); } catch (e) { console.warn('monster fx dispose', e); } }
   fxRun(a, dt) { try { a.fx.update(dt, a.pose); } catch (e) { if (!this.fxSaid.has('look')) { this.fxSaid.add('look'); console.warn('monster fx look', e); } this.fxDrop(a); } }
@@ -936,9 +1020,9 @@ export class Game {
     } else if ((this.helloT -= dt) <= 0) { this.helloT = 1.5; n.sendEvent('hello', {}); }
     { const i = this.input, P = this.myPose; P.mouth += (Math.max(i.left.fingers.index, i.right.fingers.index) > 0.6 ? 1 - P.mouth : 0.06 - P.mouth) * Math.min(1, dt * 12); } // a trigger opens a player monster's mouth
     if (live && (this.tPose -= dt) <= 0) { this.tPose = 0.05; n.sendPose(pack(this.myPose, this._pk)); }
-    this.view.update(dt); this._powers(dt);
+    this.view.update(dt); this._powers(dt); this.bombCall('update', dt);
   }
-  present(dt, cam) { this.view.present(dt, cam); }
+  present(dt, cam) { this.view.present(dt, cam); this.bombCall('present', dt); }
 }
 function pack(p, o) {
   p.head.pos.toArray(o.h, 0); p.head.quat.toArray(o.h, 3); p.left.pos.toArray(o.l, 0); p.left.quat.toArray(o.l, 3); p.right.pos.toArray(o.r, 0); p.right.quat.toArray(o.r, 3);

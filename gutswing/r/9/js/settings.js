@@ -11,7 +11,8 @@ const DEFAULTS = {
   vignette: false,       // comfort only, off by default
   mic: true,             // voice chat: send my microphone (others are always heard unless muted)
   voiceVol: 8,           // 0..10, how loud other players' voices are
-  pickMonster: 'choirmaw', // the Be the Monster card last chosen in the menu
+  pickMonster: 'choirmaw', // the monster last chosen in the Be the Monster room
+  pickMap: '',           // the map last chosen there: 'forest' | 'ward' ('' = the monster's home)
 };
 const values = { ...DEFAULTS };
 const listeners = new Map();

@@ -6,62 +6,43 @@
 <title>GUTSWING</title>
 <meta name="description" content="Arm-swinging ape carnage for your VR headset. Plays in the browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 100'%3E%3Cpath fill='%23b3160e' d='M0 12 12 0H60V20H22V80H40V62H30V44H60V100H12L0 88Z'/%3E%3C/svg%3E">
-<script type="importmap">{"imports":{"three":"./r/8/vendor/three.module.min.js","three-mesh-bvh":"./r/8/vendor/three-mesh-bvh.js"}}</script>
+<script type="importmap">{"imports":{"three":"./r/9/vendor/three.module.min.js","three-mesh-bvh":"./r/9/vendor/three-mesh-bvh.js"}}</script>
 <style>
-:root{--ink:#241010;--paper:#d8c49c;--paper2:#c4ab7c;--red:#a8140c;--wet:#d4220f;--dark:#120807;--faded:#6a4a38;color-scheme:dark;
+:root{--ink:#241010;--paper:#d8c49c;--red:#a8140c;--wet:#d4220f;--dark:#120807;color-scheme:dark;
   --cond:"Roboto Condensed","Arial Narrow","Helvetica Neue Condensed",Impact,sans-serif;--body:Roboto,"Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:var(--dark);color:var(--paper);font:16px/1.45 var(--body)}
 canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0}
-#page{position:relative;z-index:2;min-height:100vh;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(330px,430px);gap:clamp(20px,5vw,80px);align-items:center;max-width:1240px;margin:auto;padding:24px clamp(16px,4vw,48px)}
+/* no form, no tag: the mark, a loading bar and one button. Once it has loaded, the whole page is the button. */
+#page{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(28px,6vh,64px);padding:24px clamp(16px,5vw,64px);-webkit-tap-highlight-color:transparent;user-select:none}
+body.ready #page{cursor:pointer}
 body.playing #page,body.playing #wall{display:none}
 #wall{position:fixed;inset:0;z-index:1;background:
-  radial-gradient(90% 70% at 24% 38%,rgba(92,20,14,.55),transparent 70%),
+  radial-gradient(90% 70% at 50% 40%,rgba(92,20,14,.55),transparent 70%),
   repeating-linear-gradient(0deg,rgba(0,0,0,.42) 0 2px,transparent 2px 118px),
   repeating-linear-gradient(90deg,rgba(0,0,0,.42) 0 2px,transparent 2px 118px),
   linear-gradient(180deg,#2b1512,#150a08 60%,#0b0504)}
-.mark{width:100%;height:auto;display:block;overflow:visible}
-.pitch{font:600 clamp(18px,2vw,25px)/1.25 var(--cond);max-width:25em;margin:26px 0 0;color:#e9d6b0}
-.rate{display:inline-flex;gap:12px;align-items:center;margin-top:22px;font:600 14px/1.25 var(--body);color:#c9ab87}
-.rate b{font:800 21px/1 var(--cond);border:2px solid currentColor;padding:6px 8px;color:#e9d6b0}
-/* the butcher's tag */
-.tag{position:relative;color:var(--ink);padding:74px 28px 26px;background:linear-gradient(172deg,#e2d0a8,var(--paper) 45%,var(--paper2));
-  clip-path:polygon(15% 0,85% 0,100% 58px,100% 100%,0 100%,0 58px)}
-.hang{position:relative;filter:drop-shadow(0 22px 26px rgba(0,0,0,.65))}
-.hang svg.string{position:absolute;left:50%;top:-250px;height:290px;width:90px;transform:translateX(-50%);z-index:3;pointer-events:none}
-.hole{position:absolute;left:50%;top:19px;width:32px;height:32px;margin-left:-16px;border-radius:50%;background:#1a0b09;box-shadow:0 0 0 7px #a06a35,0 0 0 8px #7d4f25,inset 0 3px 5px #000}
-label.f,.lab{display:block;font:800 15px/1 var(--cond);letter-spacing:.02em;margin:0 0 7px}
-input[type=text]{width:100%;font:700 21px/1 var(--cond);color:var(--ink);background:rgba(255,250,232,.55);border:0;border-bottom:3px solid var(--ink);padding:11px 10px;border-radius:0}
-input[type=text]:focus{outline:3px solid var(--red);outline-offset:1px}
-input::placeholder{color:#7d6248;opacity:1}
-.hint{font-size:13px;margin:6px 0 0;color:#54382a}
-.you{margin:0;font:600 17px/1.5 var(--body)} .you b{font:800 27px/1 var(--cond);letter-spacing:.02em;color:var(--red);overflow-wrap:anywhere}
-.row{margin-top:18px}
-.seg{display:grid;grid-template-columns:repeat(3,1fr);border:2px solid var(--ink)}
-.seg button{all:unset;cursor:pointer;text-align:center;font:800 16px/1 var(--cond);padding:12px 4px;border-left:2px solid var(--ink)}
-.seg button:first-child{border-left:0}
-.seg button[aria-pressed=true]{background:var(--ink);color:#f0dfb9}
-.seg button:focus-visible,.go:focus-visible,.link:focus-visible{outline:3px solid var(--red);outline-offset:2px}
-.go{display:block;width:100%;margin-top:22px;border:0;cursor:pointer;background:var(--red);color:#fff1d6;font:800 34px/1 var(--cond);padding:20px 10px;position:relative}
-.go:hover:not(:disabled){background:var(--wet)} .go:active:not(:disabled){transform:translateY(2px)}
-.go:disabled{background:#8d7557;color:#3a241b;cursor:default}
-.go .bar{position:absolute;left:0;bottom:0;height:6px;background:var(--ink);width:0}
-.link{all:unset;cursor:pointer;display:block;width:100%;text-align:center;font:800 17px/1 var(--cond);padding:15px 0 4px;text-decoration:underline;text-underline-offset:4px}
-.link[disabled]{opacity:.45;pointer-events:none}
-.note{margin:13px 0 0;font-size:14px;line-height:1.4;min-height:1.4em}
-.note.bad{color:#7d0c06;font-weight:700}
+.mark{width:min(100%,900px);height:auto;display:block;overflow:visible}
+.go{display:block;width:min(100%,560px);border:0;cursor:pointer;background:var(--red);color:#fff1d6;font:800 clamp(34px,6vw,58px)/1 var(--cond);padding:clamp(20px,3.4vh,32px) 10px;position:relative;letter-spacing:.02em}
+body.ready .go{animation:beat 1.6s ease-in-out infinite}
+#page:hover .go:not(:disabled){background:var(--wet)} #page:active .go:not(:disabled){transform:translateY(2px)}
+.go:disabled{background:#8d7557;color:#3a241b;cursor:default;animation:none}
+.go:focus-visible{outline:3px solid #e9d6b0;outline-offset:3px}
+.go .bar{position:absolute;left:0;bottom:0;height:8px;background:var(--ink);width:0;transition:width .2s}
+@keyframes beat{0%,100%{box-shadow:0 0 0 0 rgba(212,34,15,.55)}50%{box-shadow:0 0 0 14px rgba(212,34,15,0)}}
+.note{margin:0;font:600 15px/1.4 var(--body);color:#c9ab87;min-height:1.4em;text-align:center;max-width:36em}
+.note.bad{color:#ff8a6a}
 [hidden]{display:none!important}
 #keys{position:fixed;left:16px;bottom:14px;z-index:3;font:600 14px/1.5 var(--body);color:#f1e2c0;text-shadow:0 1px 3px #000,0 0 8px #000;display:none}
 body.screen #keys{display:block} #keys b{font:800 15px/1 var(--cond)}
 #oops{position:fixed;left:0;right:0;bottom:0;z-index:9;background:#7d0c06;color:#fff1d6;padding:12px 18px;font:14px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-height:40vh;overflow:auto}
-@media (max-width:820px){#page{grid-template-columns:minmax(0,1fr);padding-top:34px;gap:96px;align-content:start}.hang svg.string{top:-90px;height:130px}.pitch{margin-top:18px}}
+@media (prefers-reduced-motion:reduce){body.ready .go{animation:none}}
 </style>
 </head>
 <body>
 <canvas id="view" tabindex="-1"></canvas>
 <div id="wall"></div>
 <main id="page">
-  <section>
     <svg class="mark" viewBox="-4 -6 596 172" role="img" aria-label="GUTSWING">
       <defs>
         <g id="w">
@@ -86,31 +67,10 @@ body.screen #keys{display:block} #keys b{font:800 15px/1 var(--cond)}
         <g fill="#b3160e"><path d="M20 80c-3 0 1 20-1 42 0 7 8 7 8 0-1-14 1-40 2-43ZM154 100h9c0 9 1 20 0 34 0 6-8 6-8 0 1-12 0-24-1-34ZM226 100h12c-3 5-2 9-3 17 0 5-6 5-6 0 0-7 0-12-3-17ZM296 100h26c-5 3-6 8-6 24 1 8 0 15 0 20 0 7-9 7-9 0 1-15 1-38-11-44ZM402 100h10c-2 4-1 7-2 12 0 4-5 4-5 0 0-5 0-8-3-12ZM482 100h22c-6 3-7 7-7 20 0 5-7 5-7 0 0-10-2-17-8-20Z"/></g>
       </g>
     </svg>
-    <p class="pitch">Swing by your arms. Climb anything. Tear your friends' arms off. They'll keep swinging with the bone.</p>
-    <div class="rate"><b>17+</b><span>Mature. Cartoon apes, heavy gore.<br>Turn it down on the tag if you like.</span></div>
-  </section>
-  <section class="hang">
-    <svg class="string" viewBox="0 0 90 290" aria-hidden="true"><path fill="none" stroke="#8c7350" stroke-width="5" d="M43 0C47 90 38 170 45 268"/><path fill="none" stroke="#c9b083" stroke-width="2" stroke-dasharray="7 5" d="M43 0C47 90 38 170 45 268"/></svg>
-    <form class="tag" id="tag" autocomplete="off">
-      <i class="hole"></i>
-      <p class="you" id="you">You're <b id="youName">APE</b>. Change it on the computer in the Stump.</p>
-      <p class="hint" id="micHint"></p>
-      <div class="row"><span class="lab">WHERE</span>
-        <div class="seg" id="where"><button type="button" data-v="public">PUBLIC</button><button type="button" data-v="private">PRIVATE</button><button type="button" data-v="solo">OFFLINE</button></div>
-        <p class="hint" id="whereHint"></p>
-      </div>
-      <div class="row" id="codeRow" hidden><label class="f" for="code">ROOM CODE</label><input type="text" id="code" maxlength="10" spellcheck="false" autocapitalize="characters" placeholder="4 to 10 letters or numbers">
-        <button type="button" class="link" id="copy" style="text-align:left;padding:11px 0 0">Copy invite link</button></div>
-      <div class="row"><span class="lab">GORE</span>
-        <div class="seg" id="gore"><button type="button" data-v="goo">GOO</button><button type="button" data-v="bloody">BLOODY</button><button type="button" data-v="feral">FERAL</button></div>
-        <p class="hint" id="goreHint"></p></div>
-      <button type="button" class="go" id="vr" disabled><span id="vrText">LOADING</span><i class="bar" id="bar"></i></button>
-      <button type="button" class="link" id="screen" disabled>Play on screen test</button>
-      <p class="note" id="note" role="status"></p>
-    </form>
-  </section>
+  <button type="button" class="go" id="vr" disabled><span id="vrText">LOADING</span><i class="bar" id="bar"></i></button>
+  <p class="note" id="note" role="status"></p>
 </main>
-<div id="keys"><b>CLICK</b> to look around &nbsp; <b>WASD</b> swing arms &nbsp; <b>SPACE</b> push off &nbsp; <b>E</b> climb &nbsp; <b>F</b> punch &nbsp; <b>MOUSE BUTTONS</b> reach &nbsp; <b>Q</b> quit</div>
+<div id="keys"><b>CLICK</b> to look around &nbsp; <b>WASD</b> swing arms &nbsp; <b>SPACE</b> push off &nbsp; <b>E</b> climb &nbsp; <b>F</b> punch &nbsp; <b>MOUSE BUTTONS</b> reach &nbsp; <b>M</b> back to the Stump &nbsp; <b>R</b> throw fire (Fire Guy) &nbsp; hold a <b>MOUSE BUTTON</b> to grab (monster) &nbsp; <b>Q</b> quit</div>
 <div id="oops" hidden></div>
 <script>
 // Problems have to be visible, even if the game never starts.
@@ -118,6 +78,6 @@ window.__oops=function(m){var o=document.getElementById('oops');o.hidden=false;i
 addEventListener('error',function(e){__oops((e.message||'A file failed to load')+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''))});
 addEventListener('unhandledrejection',function(e){__oops(String(e.reason&&e.reason.message||e.reason))});
 </script>
-<script type="module" src="./r/8/js/main.js"></script>
+<script type="module" src="./r/9/js/main.js"></script>
 </body>
 </html>

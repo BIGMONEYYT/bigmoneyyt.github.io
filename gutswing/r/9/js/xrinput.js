@@ -9,8 +9,8 @@ const LOST_AFTER = 0.25;
 const makeHand = (side) => ({ side, pos: new Vector3(side === 'left' ? -0.25 : 0.25, 1.1, -0.3), quat: new Quaternion(),
   fingers: { index: 0.15, grip: 0.15, thumb: 0.15 }, connected: false, regained: false, trigger: 0, lost: 0, button: false }); // button: A (right) / X (left), held
 
-// The left controller's MENU button. Quest 3 reports it at 12, Quest 2 at 7 of exactly 8. On any longer list 7 is a
-// touch sensor, so it must not count. Y (5) does the same job in case a browser keeps MENU to itself.
+// The left controller's MENU button (update 9: back to the Stump; main.js menuButton). Quest 3 reports it at 12, Quest 2 at 7
+// of exactly 8. On any longer list 7 is a touch sensor, so it must not count. Y (5) does the same job in case a browser keeps MENU to itself.
 export function menuDown(b) {
   const on = (i) => !!(b[i] && b[i].pressed);
   return (b.length >= 13 ? on(12) : b.length === 8 ? on(7) : false) || on(5);
@@ -21,7 +21,7 @@ class BaseInput {
     this.head = { pos: new Vector3(0, 1.5, 0), quat: new Quaternion() };
     this.left = makeHand('left'); this.right = makeHand('right');
     this.turnAxis = 0; this.menuPressed = false; this._menuWas = true; // held since before the game started: not a press
-    this.aim = { pos: new Vector3(), quat: new Quaternion(), pressed: false, ok: false }; // the pointer for menus, rig space
+    this.aim = { pos: new Vector3(), quat: new Quaternion(), pressed: false, ok: false }; // the right-hand laser for things pressed from afar, rig space
     this.aimLeft = { pos: new Vector3(), quat: new Quaternion(), ok: false }; // the left controller's pointing ray (Fire Guy throws along either)
   }
   _menu(down) { this.menuPressed = down && !this._menuWas; this._menuWas = down; }

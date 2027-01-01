@@ -158,3 +158,27 @@ The owner's words (Gabriel): "make it so the NPCs, when you're in casual mode, c
 H: r/8/js/bots.js and only the NPC-monster functions of r/8/js/modes.js listed above.
 X: r/8/js/bombs.js (new); patches for modes.js / main.js / xrinput.js go in its report.
 F: r/8/js/bombfx.js (new), r/8/js/audio.js (sounds only), r/8/js/gore.js (if the blast needs new gore), r/8/js/monsterfx.js (only if needed).
+
+# UPDATE 9 (user request, 2026-12-31 night). THIS SECTION OVERRIDES EVERYTHING ABOVE
+Work ONLY in /home/claude/bigmoneyyt.github.io/gutswing/r/9/ (a copy of live r/8; net VERSION already bumped to 5), index.html (helper W only) and your own tests in /home/claude/gutswing-tools/test9/<P|R|W>/. r/8 is LIVE: never touch it. Never run git. No browser: test with node (harnesses from test7/C, test8/H, test8/X show how to load the real world, HostSim, ClientView and a JSON network; point them at r/9). Keep every working feature; movement parity (tools/testA/parity.mjs) identical to r/8.
+The owner's words (Gabriel): "Fix the hand connection on my player model. My arms and hands look fine, but the hand is only partially connected to the arm, with part of it floating or disconnected. Make the hand properly and seamlessly attached to the arm without changing its current appearance. Also, completely remove the starting menu. I have already asked for this, but it is still there. Instead, create a portal area similar to Gila, where players can walk up to a dedicated Be the Monster selection area. In that area, players should be able to select their monster AND choose their map. Keep all monster and map selection inside this physical in-game area, not in a separate menu. Make it feel like a natural part of the game world."
+Reading: "starting menu" = the landing page's tag (name, WHERE, gore, buttons) that the link opens on; "separate menu" = the floating Be the Monster panel (menu.js, left menu button). Both go. A web page still needs one tap to enter VR (browser rule) unless offerSession is accepted; keep just that.
+
+## Design
+- Landing page: no tag, no form. Only the GUTSWING mark, a loading bar, and one big PLAY (the whole page is tappable) plus the browser's own Enter VR via offerSession. Private rooms through ?room=CODE links (auto-join) and the computer's ROOM tab; gore, name, sound on the computer and in the monster room.
+- The floating panel is gone; the left menu button no longer opens anything (W decides a harmless use or none and says which).
+- THE MONSTER ROOM: a portal in the Stump (a doorway that reads as part of the Stump's world, glowing, labelled BE THE MONSTER) takes you (fade + teleport) into a dedicated room that is part of the game world: three monster statues/pedestals (Bone Guy, Knuckle Guy, Fire Guy) with their names, what they do, level needed and LOCKED/UNLOCKED; touch or poke a pedestal's plate to choose that monster; a map board with FOREST and WARD to choose the hunt map; a big physical BE THE MONSTER button/plunger that joins the pick (or leaves it; BACK TO GORILLA when you are the monster); a board showing your level, XP bar, next unlock, the round state (who is in the pick, who is the monster, time left); GORE GOO/BLOODY/FERAL and MIC ON/OFF switches; a return portal to the Stump. Pressing is by poking with index fingertips like the computer (same feel), and the right-hand laser + trigger where that already works for the computer. Safe space: no monster or bomb gets in, no hits there.
+- Map choice: the volunteer's chosen map is where their hunt happens (apes moved there, monster spawns there), any monster in any map.
+
+## Interfaces
+### W: modes.js
+ game.menuState() -> as now plus { map, maps: ['forest','ward'], volunteers: [{id,name,mk,map}], monsterId, phase, timeLeft }. game.become(kind, map) volunteers (map optional; default the monster's home or last choice), game.gorilla(). settings key 'pickMap' remembers the last map.
+### R: js/monsterroom.js (new)
+ export function createMonsterRoom({ scene, world, settings, audio, getState, onBecome(kind, map), onGorilla(), loadMonsterBody(kind) }) -> { group, colliderParts /* BufferGeometry[] merged into the collider before the Collider is built */, portals /* [{pos, radius, to:{pos,yaw}}] */, update(dt, headPos, tips, ray), isInside(p), dispose() }
+ R also edits world.js only to give the room its own area name or make isSafe/areaAt treat it as the Stump (safe), and writes the exact main.js patch (create it after world/game, merge colliderParts before new Collider, run portals each frame with fade + loco.teleport, pass fingertips) in its report.
+### P: ape.js / assets / tools/chars: hands only.
+
+## Ownership
+P: r/9/js/ape.js, r/9/assets/ape*, r/9/assets/rot*, tools/chars/*.
+R: r/9/js/monsterroom.js (new), r/9/js/world.js (safe-area hook only), r/9/js/menu.js (delete when unused, say so).
+W: index.html, r/9/js/main.js, r/9/js/modes.js, r/9/js/terminal.js, r/9/js/settings.js, r/9/js/xrinput.js.
