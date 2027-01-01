@@ -11,6 +11,62 @@ const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl:
 const now = () => performance.now();
 const quiet = (f) => { try { return f(); } catch (_) { return undefined; } };
 
+// ---------------------------------------------------------------- the imposter's deep voice (r/10)
+// Sender side only: my mic -> pitch shifter (about 4.5 semitones down) -> darker tone -> a MediaStreamDestination whose track is
+// swapped into every call in place of the mic (replaceTrack, no new calls). Everyone who hears me hears it deeper.
+// The shifter is a two-head delay-line granular shifter (SOLA-style): two read heads glide through a short delay line at the new
+// speed, each faded in and out with a sin^2 window half a grain apart (the windows always add up to 1, and a head only jumps
+// while it is silent, so there are no clicks). Where a head jumps back to, it lines up with the waveform the other head is playing,
+// so the cross-fades never cancel (no warble). 40 ms grains: about 25 ms of added delay. The same class runs in an AudioWorklet
+// (built from its own source in a Blob URL) or, where worklets are missing, in a ScriptProcessor; with neither, filters alone
+// make the voice darker and heavier. Off = the raw mic track goes out exactly as before.
+export const DEEP = { semis: -4.5, grainMs: 40, lowHz: 220, lowDb: 3, highHz: 2800, highDb: -5 };
+export class ShiftDSP {
+  constructor(sr, semis, grainMs) {
+    let n = 1; while (n < sr * 0.25) n <<= 1; this.buf = new Float32Array(n); this.mask = n - 1; this.w = 0;
+    this.win = Math.max(64, Math.round(sr * grainMs / 1000)); this.dmin = Math.round(sr * 0.0015) + 2;
+    this.search = Math.round(sr * 0.0125); this.M = Math.round(sr * 0.008); // new grains line up with the playing one within one 80 Hz period, matched over 8 ms
+    this.h = [{ d: this.dmin, a: 0 }, { d: this.dmin + this.win / 2, a: 0.5 }]; this.set(semis);
+  }
+  set(semis) { this.inc = 1 - Math.pow(2, semis / 12); this.ainc = this.inc / this.win; } // heads read at 2^(semis/12) of real time
+  tap(d) { const b = this.buf, m = this.mask, x = this.w - d, i = Math.floor(x), f = x - i, y0 = b[(i - 1) & m], y1 = b[i & m], y2 = b[(i + 1) & m], y3 = b[(i + 2) & m];
+    const c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2); return ((c3 * f + c2) * f + c1) * f + y1; } // cubic Hermite
+  // The delay where a new grain should start: the one whose recent past best matches what the other head is playing (so the
+  // two never cancel while they cross-fade). Normalised correlation over M samples, every second sample.
+  align(od) {
+    const b = this.buf, m = this.mask, w = this.w, o = w - Math.round(od), M = this.M; let best = this.dmin, bs = -2, eo = 0;
+    for (let j = 0; j < M; j += 2) { const v = b[(o - j) & m]; eo += v * v; } if (eo < 1e-10) return best;
+    for (let d = this.dmin; d <= this.dmin + this.search; d++) { const c0 = w - d; let c = 0, e = 0;
+      for (let j = 0; j < M; j += 2) { const u = b[(c0 - j) & m]; c += u * b[(o - j) & m]; e += u * u; }
+      const sc = c / Math.sqrt(e * eo + 1e-12); if (sc > bs) { bs = sc; best = d; } }
+    return best;
+  }
+  process(inp, out, n) {
+    const b = this.buf, m = this.mask, W = this.win, A = this.h[0], B = this.h[1], inc = this.inc, ai = this.ainc;
+    for (let i = 0; i < n; i++) {
+      const x = inp ? inp[i] : 0; b[this.w & m] = x === x && x < 8 && x > -8 ? x : 0; // never let a NaN or a spike into the line
+      A.d += inc; A.a += ai; if (A.a >= 1) { A.a -= 1; A.d = this.align(B.d) + A.a * W; }
+      B.d += inc; B.a += ai; if (B.a >= 1) { B.a -= 1; B.d = this.align(A.d) + B.a * W; }
+      const s1 = Math.sin(Math.PI * A.a), s2 = Math.sin(Math.PI * B.a); // sin^2 + cos^2: the heads are half a grain apart
+      out[i] = s1 * s1 * this.tap(A.d) + s2 * s2 * this.tap(B.d); this.w = (this.w + 1) & 0x3fffffff;
+    }
+  }
+}
+const WORKLET = 'gutswing-deep';
+const workletSource = () => `${ShiftDSP.toString()}
+class DeepProc extends AudioWorkletProcessor {
+  constructor(o) { super(); const p = (o && o.processorOptions) || {}; this.dsp = new ShiftDSP(sampleRate, p.semis ?? ${DEEP.semis}, p.grainMs ?? ${DEEP.grainMs}); this.live = true; this.port.onmessage = () => { this.live = false; }; }
+  process(ins, outs) { const i = ins[0] && ins[0][0], o = outs[0] && outs[0][0]; if (o && this.live) this.dsp.process(i, o, o.length); return this.live; } // 'stop' lets the browser free it
+}
+registerProcessor('${WORKLET}', DeepProc);`;
+const modules = new WeakMap(); // context -> Promise of the worklet module (added once per context)
+function loadWorklet(ctx) {
+  if (modules.has(ctx)) return modules.get(ctx);
+  const p = (async () => { if (!ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) throw new Error('no worklets');
+    const url = URL.createObjectURL(new Blob([workletSource()], { type: 'application/javascript' })); try { await ctx.audioWorklet.addModule(url); } finally { quiet(() => URL.revokeObjectURL(url)); } })();
+  modules.set(ctx, p); return p;
+}
+
 export function createVoice({ net, audio, settings }) {
   const calls = new Map();   // player id -> one call: { id, peer, call, caller, t0, live, stream, el, nodes, lvl, pos }
   const waiting = new Map(); // peer id -> { call, t } incoming from someone the roster doesn't list (yet)
@@ -18,13 +74,14 @@ export function createVoice({ net, audio, settings }) {
   const muted = new Set(quiet(() => JSON.parse(localStorage.getItem(MUTES) || '[]')) || []);
   let state = 'off', asking = null, mic = null, micTrack = null, silent = null, send = null, sendTrack = null, peer = null, ctx = null, bus = null;
   let mine = null, myLvl = 0, tick = 0, frame = 0, started = false;
+  let deep = false, chain = null, worklet = 'no'; // worklet: 'no' | 'loading' | 'ready' | 'failed'
   const buf = new Float32Array(256);
 
   // ---------------------------------------------------------------- the sound side
   // audio.context is a getter in audio.js and a function in the contract: voiceBus().context answers either way.
   function context() {
     if (ctx) return ctx; const b = quiet(() => audio.voiceBus && audio.voiceBus()); if (!b || !b.context) return null;
-    bus = b; ctx = b.context; for (const C of calls.values()) if (C.stream && !C.nodes) wire(C); listenToMe(); if (!sendTrack) choose(); return ctx;
+    bus = b; ctx = b.context; for (const C of calls.values()) if (C.stream && !C.nodes) wire(C); listenToMe(); if (!sendTrack || deep) choose(); return ctx;
   }
   const volume = () => Math.max(0, Math.min(10, +settings.get('voiceVol') || 0)) / 10 * 1.25; // 8 of 10 = unity
   function regain(C) {
@@ -53,12 +110,40 @@ export function createVoice({ net, audio, settings }) {
   // One stream, one audio track that is swapped in place (no renegotiation): the mic when there is one, silence otherwise.
   function choose() {
     let t = micTrack && micTrack.readyState !== 'ended' ? micTrack : null;
+    if (t && deep) t = deepOf(t) || t; // no WebAudio yet: the plain mic until it comes
     if (!t && !silent && context()) silent = quiet(() => ctx.createMediaStreamDestination().stream.getAudioTracks()[0]) || null;
-    t = t || silent; if (!t || t === sendTrack) return; sendTrack = t;
+    t = t || silent; if (chain && chain.track !== t) drop(); // the deep chain is only kept while it is the one being sent
+    if (!t || t === sendTrack) return; sendTrack = t;
     if (typeof MediaStream === 'undefined') return;
     if (!send) send = new MediaStream([t]); else { for (const o of send.getAudioTracks()) if (o !== t) send.removeTrack(o); if (!send.getAudioTracks().includes(t)) send.addTrack(t); }
     for (const C of calls.values()) swap(C);
   }
+  // The deep version of the mic track t: built once per mic track and kind of shifter, rebuilt when a better kind arrives.
+  function deepOf(t) {
+    if (!ctx && !context()) return null;
+    if (worklet === 'no' && ctx.audioWorklet) { worklet = 'loading'; loadWorklet(ctx).then(() => { worklet = 'ready'; if (deep) choose(); }, () => { worklet = 'failed'; if (deep) choose(); }); }
+    const kind = worklet === 'ready' ? 'worklet' : ctx.createScriptProcessor ? 'script' : 'filter';
+    if (chain && chain.mic === t && chain.kind === kind) return chain.track;
+    const c = quiet(() => build(t, kind)) || (kind !== 'filter' ? quiet(() => build(t, 'filter')) : null); if (!c) return chain ? chain.track : null;
+    const old = chain; chain = c; if (old) setTimeout(() => dropChain(old), 250); // the old chain keeps sending until replaceTrack has switched
+    return c.track;
+  }
+  function build(t, kind) {
+    const nodes = [], mk = (n) => (nodes.push(n), n);
+    const src = mk(ctx.createMediaStreamSource(new MediaStream([t]))), dest = mk(ctx.createMediaStreamDestination()); let head = src, shifter = null;
+    quiet(() => { dest.channelCount = 1; });
+    if (kind === 'worklet') shifter = mk(new AudioWorkletNode(ctx, WORKLET, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit', processorOptions: { semis: DEEP.semis, grainMs: DEEP.grainMs } }));
+    else if (kind === 'script') { shifter = mk(ctx.createScriptProcessor(512, 1, 1)); const dsp = new ShiftDSP(ctx.sampleRate, DEEP.semis, DEEP.grainMs);
+      shifter.onaudioprocess = (e) => { const o = e.outputBuffer.getChannelData(0); dsp.process(e.inputBuffer.getChannelData(0), o, o.length); }; }
+    if (shifter) { head.connect(shifter); head = shifter; }
+    const shelf = (type, f, g) => { const b = mk(ctx.createBiquadFilter()); b.type = type; b.frequency.value = f; b.gain.value = g; head.connect(b); head = b; return b; };
+    if (kind === 'filter') { shelf('lowshelf', 180, 7); const pk = shelf('peaking', 1400, -5); pk.Q.value = 0.8; const lp = shelf('lowpass', 2400, 0); lp.Q.value = 0.5; } // no shifter at all: heavy, muffled, darker
+    else { shelf('lowshelf', DEEP.lowHz, DEEP.lowDb); shelf('highshelf', DEEP.highHz, DEEP.highDb); }
+    head.connect(dest); const track = dest.stream.getAudioTracks()[0]; if (!track) { for (const n of nodes) quiet(() => n.disconnect()); return null; }
+    return { mic: t, kind, nodes, shifter, track };
+  }
+  function dropChain(c) { if (!c) return; for (const n of c.nodes) quiet(() => n.disconnect()); if (c.shifter) { quiet(() => { c.shifter.onaudioprocess = null; }); quiet(() => { if (c.shifter.port) { c.shifter.port.postMessage('stop'); c.shifter.port.close(); } }); } quiet(() => c.track.stop()); c.nodes.length = 0; }
+  function drop() { const c = chain; chain = null; if (c) setTimeout(() => dropChain(c), 250); }
   function swap(C) { const pc = C.call && C.call.peerConnection; if (!pc || !pc.getSenders || !sendTrack) return; for (const s of pc.getSenders()) if (!s.track || s.track.kind === 'audio') quiet(() => s.replaceTrack(sendTrack).catch(() => {})); }
   const micOn = () => { if (micTrack) micTrack.enabled = !!settings.get('mic'); };
   async function askMic() {
@@ -159,6 +244,10 @@ export function createVoice({ net, audio, settings }) {
     level: (id) => calls.get(id)?.lvl || 0,
     myLevel: () => myLvl,
     get state() { return state; },
+    /** Imposter: my outgoing voice pitched down about 4.5 semitones, darker, for everyone who hears me. false = exactly the old path. */
+    setDeep(on) { on = !!on; if (on === deep) return; deep = on; choose(); },
+    get deep() { return deep; },
+    get deepKind() { return chain ? chain.kind : null; }, // for tests and the debug console
     get calls() { return calls; }, // for tests and the debug console
     hangUpAll() { for (const id of [...calls.keys()]) hang(id); for (const w of waiting.values()) quiet(() => w.call.close()); waiting.clear(); },
   };

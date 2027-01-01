@@ -6,7 +6,9 @@ const KEY = 'gutswing.progress.v1', MAX_LEVEL = 99, MAX_GIFT = 500;
 export const LEVELS = {
   xpPerLevel: (lvl) => 100 + 25 * (lvl - 1),           // XP from level lvl to lvl + 1
   unlock: { choirmaw: 1, knucklewright: 3, tallow: 6 }, // level each monster needs (Bone Guy, Knuckle Guy, Fire Guy)
-  xp: { survive: 60, apesWin: 25, monsterWin: 100, monsterTry: 20, catch: 10 },
+  // XP a Be the Monster round pays (update 10 modes): the monster side (monsters, or the IMPOSTER) monsterWin / monsterTry,
+  // apes apesWin (+ survive if they lived), catch per ape caught, infected for an INFECTION ape that rose and won with the monsters.
+  xp: { survive: 60, apesWin: 25, monsterWin: 100, monsterTry: 20, catch: 10, infected: 20 },
 };
 
 let total = 0; const fns = new Set();

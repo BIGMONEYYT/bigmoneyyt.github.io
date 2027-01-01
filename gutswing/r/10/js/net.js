@@ -3,7 +3,7 @@
 // so a name can be copied but an ID cannot. Voice chat (voice.js) rides on the same personal Peer: voicePeer(), peerIdOf(id), 'roster' events.
 // Bans live in gutswing/bans.json (only the repo owner can change it):
 //   {"v":1,"bans":[{"id":"<first 8+ characters of player ID>","name":"note","reason":"...","until":"2027-01-31" or null}]}
-const VERSION = 4, PREFIX = 'gutswing-' + VERSION + '-', MAX = 10, SHARDS = 20;
+const VERSION = 6, PREFIX = 'gutswing-' + VERSION + '-', MAX = 10, SHARDS = 20;
 const HB_MS = 1000, DEAD_MS = 5000, DELAY = 100, U_ID = 37, PKT = 80;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ICE = [

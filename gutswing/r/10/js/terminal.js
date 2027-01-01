@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import { cleanName, autoName } from './net.js';
 const V3 = THREE.Vector3;
-const TABS = ['MODE', 'COLOR', 'TURN', 'GORE', 'ROOM', 'NAME', 'PLAYERS', 'HELP'], NT = TABS.length;
+const TABS = ['MODE', 'COLOR', 'TURN', 'GORE', 'SOUND', 'ROOM', 'NAME', 'PLAYERS', 'HELP'], NT = TABS.length;
 const MODES = [['CASUAL', 'NO RULES. MONSTERS IN THE MAPS.'], ['TAG', 'ONE IS IT. DO NOT BE IT.'], ['INFECTION', 'IT SPREADS UNTIL ONE IS LEFT.'], ['ROT', 'FIX 3 GENERATORS. ESCAPE.']];
 const GORES = [['GOO', 'NEON SLIME. NO BODY PARTS.'], ['BLOODY', 'BLOOD. EVERYONE STAYS IN ONE PIECE.'], ['FERAL', 'EVERYTHING COMES OFF.']];
 const TURNS = [['SNAP', 'TURN IN STEPS'], ['SMOOTH', 'TURN STEADILY'], ['OFF', 'TURN WITH YOUR BODY']];
-const PITCH = .052, KD = .020, CAP = .0445, TP = .066, TW = .061, NAME_MAX = 12; // TP/TW: tab key pitch and width, 8 across the deck
+const SOUNDS = [['VOLUME', 'volume'], ['VOICES', 'voiceVol'], ['MIC', 'mic']]; // the SOUND tab's lines and their settings
+const PITCH = .052, KD = .020, CAP = .0445, TP = .0605, TW = .056, NAME_MAX = 12; // TP/TW: tab key pitch and width, 9 across the deck
 
 const smooth = t => t * t * (3 - 2 * t);
 // rounded box with real bevels, vertex-coloured; warp(p) sculpts it
@@ -76,7 +77,8 @@ export function createTerminal(world, settings, handlers = {}) {
   keys.forEach((k, i) => { const t = TINT[k.tint], w = .92 + hash(i, 3, 7) * .14; caps.setColorAt(i, col.setRGB(t[0] * w, t[1] * w, t[2] * w)); });
   // legends: one atlas, one instanced quad
   const lc = document.createElement('canvas'); lc.width = 1024; lc.height = 512; const lg = lc.getContext('2d'); lg.textAlign = 'center'; lg.textBaseline = 'middle'; const uvOff = new Float32Array(N * 4);
-  keys.forEach((k, i) => { const wide = i < NT, cx = wide ? i * 128 : ((i - NT) % 12) * 85, cy = wide ? 0 : 96 + (((i - NT) / 12) | 0) * 85, w = wide ? 126 : 84, h = wide ? 92 : 84; lg.fillStyle = k.tint === 0 ? '#241d13' : '#fff6dc';
+  const TS = Math.floor(1024 / NT); // tab legends share the atlas's top row
+  keys.forEach((k, i) => { const wide = i < NT, cx = wide ? i * TS : ((i - NT) % 12) * 85, cy = wide ? 0 : 96 + (((i - NT) / 12) | 0) * 85, w = wide ? TS - 2 : 84, h = wide ? 92 : 84; lg.fillStyle = k.tint === 0 ? '#241d13' : '#fff6dc';
     const face = (z) => { lg.font = `900 ${z}px "Arial Black", Impact, Arial, sans-serif`; }; let z = wide || k.label.length > 1 ? 40 : 60; face(z); const lw = lg.measureText(k.label).width; if (lw > w - 10) face(z = Math.max(30, Math.floor(z * (w - 10) / lw))); // long tab names get a smaller face, not a squashed one
     lg.fillText(k.label, cx + w / 2, cy + h / 2 + 3, w - 4); uvOff.set([cx / 1024, 1 - (cy + h) / 512, w / 1024, h / 512], i * 4); });
   const ltex = new THREE.CanvasTexture(lc); ltex.colorSpace = THREE.SRGBColorSpace; ltex.anisotropy = 8;
@@ -88,7 +90,7 @@ export function createTerminal(world, settings, handlers = {}) {
   for (let i = 0; i < N; i++) seat(i);
 
   // ---- state + screen
-  let tab = 0, code = '', draft = null, fresh = false, selCol = 0, selPl = 0, roomSel = 0, kickArm = null, modeCur = -1, status = '', statusT = 0, dirty = true, lastSig = '', poll = 0;
+  let tab = 0, code = '', draft = null, fresh = false, selCol = 0, selSnd = 0, selPl = 0, roomSel = 0, kickArm = null, modeCur = -1, status = '', statusT = 0, dirty = true, lastSig = '', poll = 0;
   const st0 = { state: 'offline', code: null, private: false, players: [], isHost: true };
   const getStatus = () => (handlers.getStatus && handlers.getStatus()) || st0, isHost = () => handlers.isHost ? !!handlers.isHost() : getStatus().isHost !== false;
   const G1 = '#8dffa0', G2 = '#4fc668', G3 = '#256b38', HOT = '#eaffd2', RED = '#ff9a5c', INK = '#04140a', L = 44, R = CW - 44;
@@ -115,6 +117,13 @@ export function createTerminal(world, settings, handlers = {}) {
       const e = (a, b, p, q, s = 0, f = 7) => { g.beginPath(); g.ellipse(a, b, p, q, 0, s, f); g.fill(); }; g.fillStyle = `rgb(${c.map(v => Math.round(v / 9 * 255))})`; e(620, 226, 66, 60); e(620, 330, 84, 62, Math.PI, Math.PI * 2); g.fillStyle = '#0a0806'; e(596, 214, 11, 14); e(644, 214, 11, 14); e(620, 254, 30, 9); txt('THIS IS YOU', 620, 364, G2, 20, 'center'); foot = 'ARROWS PICK A LINE.  0 TO 9 SETS IT';
     } else if (T === 'TURN') { list(TURNS, idx(TURNS, settings.get('turnMode')), 170); const v = settings.get('turnSpeed') | 0; txt('SPEED', L + 4, 408, G1, 32); for (let q = 0; q < 9; q++) bar(L + 150 + q * 34, 392, 26, 32, q < v ? G1 : '#0d3319'); txt(String(v), L + 480, 408, HOT, 40); foot = '1 TO 3 = STYLE.  ARROWS = SPEED'; }
     else if (T === 'GORE') { list(GORES, idx(GORES, settings.get('gore')), 180); foot = 'ONLY CHANGES WHAT YOU SEE'; }
+    else if (T === 'SOUND') {
+      SOUNDS.forEach(([n, k], i) => { const y = 176 + i * 78, on = i === selSnd; if (on) bar(L - 10, y - 34, R - L + 20, 68, G3); txt(n, L + 4, y, on ? HOT : G1, 34);
+        if (k === 'mic') { const m = !!settings.get('mic'); txt(m ? 'ON' : 'OFF', L + 190, y, m ? (on ? HOT : G1) : RED, 40); speaker(L + 330, y, m ? G1 : RED, m, !m); }
+        else { const v = Math.max(0, Math.min(10, settings.get(k) | 0)); for (let q = 0; q < 10; q++) bar(L + 190 + q * 30, y - 15, 22, 30, q < v ? (on ? G1 : G2) : '#0d3319'); txt(String(v), R - 14, y, on ? HOT : G1, 40, 'right'); } });
+      const v = handlers.voiceState ? handlers.voiceState() : 'off'; if (VOICE[v]) txt(v === 'on' && !settings.get('mic') ? 'VOICE ON.  YOUR MIC IS OFF' : VOICE[v], L + 4, 420, v === 'on' ? G2 : RED, 20);
+      foot = SOUNDS[selSnd][1] === 'mic' ? 'OK TURNS YOUR MIC ' + (settings.get('mic') ? 'OFF' : 'ON') : 'ARROWS PICK.  1-9 SET IT, 0 = 10.  DEL = LESS';
+    }
     else if (T === 'ROOM') {
       const inRoom = S.state === 'online'; txt(inRoom && !code ? 'YOU ARE IN' : 'PRIVATE CODE', L + 4, 146, G2, 24);
       if (inRoom && !code) txt(S.private ? S.code : 'A PUBLIC ROOM', L + 4, 200, HOT, S.private ? 58 : 44);
@@ -133,7 +142,7 @@ export function createTerminal(world, settings, handlers = {}) {
         const off = p.isMe ? !settings.get('mic') : !!(handlers.isMuted && handlers.isMuted(p.id)), talk = !!(handlers.talking && handlers.talking(p.id)); if (off || talk) speaker(392, y, on ? INK : off ? RED : HOT, talk, off); txt('#' + (p.shortId || '????'), R - 4, y, on ? INK : G2, 26, 'right'); });
       const v = handlers.voiceState ? handlers.voiceState() : 'off', me = P[selPl] && P[selPl].isMe; if (VOICE[v]) txt(v === 'on' && !settings.get('mic') ? 'VOICE ON.  YOUR MIC IS OFF' : VOICE[v], L + 4, 466, v === 'on' ? G2 : RED, 20);
       foot = kickArm ? 'PRESS OK AGAIN TO KICK' : me ? 'OK TURNS YOUR MIC ' + (settings.get('mic') ? 'OFF' : 'ON') : host ? 'ARROWS PICK.  OK = MUTE.  K = KICK' : 'ARROWS PICK.  OK = MUTE THEM';
-    } else { ['PUSH OFF THE GROUND WITH YOUR HANDS.', 'PALMS DOWN, SHOVE BACK, LET GO.', 'MENU, LEFT HAND: BE THE MONSTER.', 'PUSH OFF WALLS AND TREES TO CLIMB.', 'HIT HARD ENOUGH AND ARMS COME OFF.', 'ROT: CRANK 3 GENERATORS, THEN GET OUT.', 'MONSTERS HUNT OUTSIDE. HIT THEM HARD.'].forEach((t, i) => txt(t, L + 4, 148 + i * 45, i % 2 ? G2 : G1, 27)); foot = 'NOTHING GETS INTO THE STUMP'; }
+    } else { ['PUSH OFF THE GROUND WITH YOUR HANDS.', 'PALMS DOWN, SHOVE BACK, LET GO.', 'PUSH OFF WALLS AND TREES TO CLIMB.', 'BE THE MONSTER: START, VOTE MAP + MODE.', 'LEFT MENU BUTTON: BACK TO THE STUMP.', 'HIT HARD ENOUGH AND ARMS COME OFF.', 'ROT: CRANK 3 GENERATORS, THEN GET OUT.', "MONSTERS CAN'T BE HURT. RUN AND HIDE."].forEach((t, i) => txt(t, L + 4, 146 + i * 41, i % 2 ? G2 : G1, 27)); foot = 'NOTHING GETS INTO THE STUMP'; }
     bar(L, CH - 98, R - L, 2, G3); txt(foot, L, CH - 74, G2, 22); if (status) txt(String(status).toUpperCase().slice(0, 46), L, CH - 44, RED, 24);
     g.fillStyle = 'rgba(0,0,0,.17)'; for (let y = 0; y < CH; y += 4) g.fillRect(0, y, CW, 1.4);
     const vg = g.createRadialGradient(CW / 2, CH / 2, 300, CW / 2, CH / 2, 520); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.72)'); g.fillStyle = vg; g.fillRect(0, 0, CW, CH);
@@ -173,6 +182,12 @@ export function createTerminal(world, settings, handlers = {}) {
     } else if (T === 'COLOR') { if (num >= 0) { settings.set('color' + 'RGB'[selCol], num); selCol = (selCol + 1) % 3; } else if (d) selCol = (selCol + d + 3) % 3; else if (key.length === 1 && 'RGB'.includes(key)) selCol = 'RGB'.indexOf(key); }
     else if (T === 'TURN') { if (num >= 1 && num <= 3) settings.set('turnMode', TURNS[num - 1][0]); else if (d) settings.set('turnSpeed', Math.max(1, Math.min(9, (settings.get('turnSpeed') | 0) - d))); }
     else if (T === 'GORE') { const i = num >= 1 && num <= 3 ? num - 1 : d ? (idx(GORES, settings.get('gore')) + d + 3) % 3 : -1; if (i >= 0) settings.set('gore', GORES[i][0].toLowerCase()); }
+    else if (T === 'SOUND') {
+      const k = SOUNDS[selSnd][1], lvl = (n) => { n = Math.max(0, Math.min(10, n)); settings.set(k, n); say(SOUNDS[selSnd][0] + ' ' + n, 3); };
+      if (d) selSnd = (selSnd + d + SOUNDS.length) % SOUNDS.length;
+      else if (key === 'M' || (k === 'mic' && key === 'ENTER')) { settings.set('mic', !settings.get('mic')); say(settings.get('mic') ? 'YOUR MIC IS ON' : 'YOUR MIC IS OFF'); }
+      else if (k !== 'mic') { if (num >= 0) lvl(num || 10); else if (key === 'BACK') lvl((settings.get(k) | 0) - 1); else if (key === 'ENTER') lvl((settings.get(k) | 0) + 1); }
+    }
     else if (T === 'ROOM') { if (d) roomSel = (roomSel + d + 4) % 4; else if (key === 'ENTER') pickRoom(); else if (key === 'BACK') code = code.slice(0, -1); else if (/^[A-Z0-9]$/.test(key)) { if (code.length < 10) { code += key; roomSel = 0; } else say('10 IS THE LIMIT'); } }
     else if (T === 'NAME') typeName(key, num, d);
     else if (T === 'PLAYERS') {
@@ -204,10 +219,10 @@ export function createTerminal(world, settings, handlers = {}) {
     }
     let any = false; for (let i = 0; i < N; i++) { const k = keys[i], want = Math.max(k.want, k.auto > 0 ? TRAVEL : 0); if (k.auto > 0) k.auto -= dt; if (k.down && want < REARM) k.down = false; if (Math.abs(k.d - want) > .0001) { k.d += (want - k.d) * Math.min(1, dt * (want > k.d ? 90 : 26)); if (Math.abs(k.d - want) < .0002) k.d = want; seat(i); any = true; } }
     if (any) caps.instanceMatrix.needsUpdate = legends.instanceMatrix.needsUpdate = true;
-    if ((poll -= dt) <= 0) { const S = getStatus(), pl = TABS[tab] === 'PLAYERS'; poll = pl ? .2 : .5; let s = S.state + S.code + S.private + S.isHost; const P = S.players || []; for (let i = 0; i < P.length; i++) s += P[i].id + P[i].name + P[i].isHost + (pl && handlers.talking && handlers.talking(P[i].id) ? '!' : '') + (pl && handlers.isMuted && handlers.isMuted(P[i].id) ? 'm' : ''); if (pl && handlers.voiceState) s += handlers.voiceState(); if (s !== lastSig) { lastSig = s; dirty = true; } }
+    if ((poll -= dt) <= 0) { const S = getStatus(), pl = TABS[tab] === 'PLAYERS'; poll = pl ? .2 : .5; let s = S.state + S.code + S.private + S.isHost; const P = S.players || []; for (let i = 0; i < P.length; i++) s += P[i].id + P[i].name + P[i].isHost + (pl && handlers.talking && handlers.talking(P[i].id) ? '!' : '') + (pl && handlers.isMuted && handlers.isMuted(P[i].id) ? 'm' : ''); if ((pl || TABS[tab] === 'SOUND') && handlers.voiceState) s += handlers.voiceState(); if (s !== lastSig) { lastSig = s; dirty = true; } }
     if (dirty) draw();
   }
-  if (settings.on) for (const k of ['mode', 'turnMode', 'turnSpeed', 'gore', 'colorR', 'colorG', 'colorB', 'name', 'mic']) settings.on(k, () => { dirty = true; });
+  if (settings.on) for (const k of ['mode', 'turnMode', 'turnSpeed', 'gore', 'colorR', 'colorG', 'colorB', 'name', 'mic', 'volume', 'voiceVol']) settings.on(k, () => { dirty = true; });
   // desktop: click a key with a world-space ray
   const ro = new V3(), rd = new V3();
   function pointer(origin, dir, pressIt = true) { locate(); ro.copy(origin).applyMatrix4(inv); rd.copy(dir).transformDirection(inv); if (rd.y > -.02) return null; const t = (top0 - ro.y) / rd.y; if (t < 0 || t > 3) return null; const i = hitAt(ro.x + rd.x * t, ro.z + rd.z * t, .002); if (i < 0) return null; if (pressIt && keys[i].cool <= 0) { keys[i].auto = .09; fire(i); } return keys[i].id; }

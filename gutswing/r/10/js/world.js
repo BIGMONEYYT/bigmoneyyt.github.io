@@ -84,6 +84,7 @@ const LOOK = {
   lobby:  { fog: 0x120e0c, d: .020, sky: 0xb9a68c, gnd: 0x3a2a22, hi: 1.05, sun: 0xffb673, si: 1.1, dir: [.3, 1, .4] },
   forest: { fog: 0x20252d, d: .029, sky: 0x8fa9bd, gnd: 0x2e2a2b, hi: 1.0, sun: 0xa8cce6, si: 1.15, dir: [.52, .70, .38] },
   ward:   { fog: 0x0b130d, d: .034, sky: 0xa3bd98, gnd: 0x252c22, hi: .95, sun: 0xc6f0b4, si: 1.0, dir: [-.2, 1, .1] },
+  room:   { fog: 0x150b09, d: .016, sky: 0xe0c2a6, gnd: 0x3c1c16, hi: 1.0, sun: 0xffc9a0, si: 1.2, dir: [.25, 1, .55] }, // the monster room (monsterroom.js): a lamp-lit meat locker
 };
 
 export async function buildWorld(scene, renderer) {
@@ -120,40 +121,48 @@ export async function buildWorld(scene, renderer) {
   const vType = new Uint8Array(C.nv); { let a = 0; for (const r of C.ranges) { vType.fill(r[0], a, r[3]); a = r[3]; } }
   const SLIP = { meat: .32, ice: 1 }; // everything else has the normal Gorilla Tag grip
   const SURF = C.types.map(t => ({ type: t, slip: SLIP[t] ?? null }));
-  const bvh = new MeshBVH(colliderGeometry, { maxLeafTris: 8 }); colliderGeometry.boundsTree = bvh;
-  const cIdx = colliderGeometry.index.array;
-  const surfaceOf = f => SURF[vType[cIdx[f * 3]]] || SURF[1];
+  let bvh = new MeshBVH(colliderGeometry, { maxLeafTris: 8 }); colliderGeometry.boundsTree = bvh;
+  let cIdx = colliderGeometry.index.array, vTypes = vType;
+  const surfaceOf = f => SURF[vTypes[cIdx[f * 3]]] || SURF[1];
   const _ray = new THREE.Ray(), HIT = { point: new V3(), normal: new V3(), distance: 0, faceIndex: 0 };
   function raycast(o, d, max = 100) {
     _ray.origin.copy(o); _ray.direction.copy(d).normalize();
     const h = bvh.raycastFirst(_ray, THREE.DoubleSide, 0, max); if (!h) return null;
     HIT.point.copy(h.point); HIT.normal.copy(h.face.normal); if (HIT.normal.dot(_ray.direction) > 0) HIT.normal.negate(); HIT.distance = h.distance; HIT.faceIndex = h.faceIndex; return HIT;
   }
-  root.userData.raycast = raycast; // lets the menu find room in front of you
-  const areaAt = p => p.x > 20.8 && p.z > -20 ? 'ward' : p.z < -22.5 ? 'forest' : 'lobby';
+  root.userData.raycast = raycast;
+  // Rooms added by addRoom() (the monster room) count as the Stump for every rule: safe, no monsters, no bombs.
+  const rooms = [], inRoom = p => { for (let i = 0; i < rooms.length; i++) if (rooms[i].containsPoint(p)) return true; return false; };
+  // Areas added by addArea() (the Be the Monster maps, btmmaps.js): their own place for every rule, never safe, never the Stump.
+  const areas = [], areaOf = p => { for (let i = 0; i < areas.length; i++) if (areas[i].box.containsPoint(p)) return areas[i].id; return null; };
+  const areaAt = p => areaOf(p) || (inRoom(p) ? 'lobby' : p.x > 20.8 && p.z > -20 ? 'ward' : p.z < -22.5 ? 'forest' : 'lobby');
 
   // ---- scene mood
   const fog = scene.fog = new THREE.FogExp2(LOOK.lobby.fog, LOOK.lobby.d); scene.background = new THREE.Color(LOOK.lobby.fog);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x222222, 1), sun = new THREE.DirectionalLight(0xffffff, 1); scene.add(hemi, sun, sun.target);
-  const T = {}; for (const k in LOOK) { const l = LOOK[k]; T[k] = { fog: new THREE.Color(l.fog), sky: new THREE.Color(l.sky), gnd: new THREE.Color(l.gnd), sun: new THREE.Color(l.sun), dir: new V3(...l.dir).normalize() }; }
+  const LK = { ...LOOK }, T = {}, addLook = (k, l) => { LK[k] = l; T[k] = { fog: new THREE.Color(l.fog), sky: new THREE.Color(l.sky), gnd: new THREE.Color(l.gnd), sun: new THREE.Color(l.sun), dir: new V3(...l.dir).normalize() }; };
+  for (const k in LOOK) addLook(k, LOOK[k]);
   const extras = await buildExtras(root, J, T);
-  let first = true; const sunDir = new V3(0, 1, 0);
+  let first = true, wasZone = ''; const sunDir = new V3(0, 1, 0); let btm = null;
   const vis = { lobby: 1, tunnelF: 1, tunnelW: 1, forest: 1, ward: 1 };
   function update(dt, p) {
-    const a = areaAt(p), l = LOOK[a], t = T[a], k = first ? 1 : 1 - Math.exp(-dt * 2.2); first = false;
+    const ar = areaOf(p), here = !ar && inRoom(p), a = ar || (here ? 'room' : areaAt(p)), l = LK[a], t = T[a], zone = ar || (here ? 'room' : 'world');
+    const k = zone !== wasZone || first ? 1 : 1 - Math.exp(-dt * 2.2); first = false; wasZone = zone; // a room's or a hunt map's light comes on at once (you arrive through a blackout)
     fog.color.lerp(t.fog, k); fog.density += (l.d - fog.density) * k; scene.background.copy(fog.color);
     hemi.color.lerp(t.sky, k); hemi.groundColor.lerp(t.gnd, k); hemi.intensity += (l.hi - hemi.intensity) * k; sun.color.lerp(t.sun, k); sun.intensity += (l.si - sun.intensity) * k; sunDir.lerp(t.dir, k); sun.position.copy(p).addScaledVector(sunDir, 10); sun.target.position.copy(p); sun.target.updateMatrixWorld();
     // the tunnels bend twice: neither end can see the other (checked by validate.mjs)
     const inLobby = p.z > -8.6 && p.x < 8.6, inF = p.z <= -8.6 && p.x < 20, inW = p.x >= 8.6 && p.z > -20;
     const forest = p.z < -12.5 && !inW, ward = inW && p.x > 13.5;
     vis.forest = forest; vis.ward = ward; vis.lobby = inLobby || (inF && p.z > -19) || (inW && p.x < 17.5); vis.tunnelF = inLobby || inF; vis.tunnelW = inLobby || inW;
+    if (here || ar) vis.forest = vis.ward = vis.lobby = vis.tunnelF = vis.tunnelW = false; // nothing of the maps can be seen from inside a room or a hunt map
     let mask = -1; if (ward && J.pvs) { const x = Math.min(20, Math.max(0, (p.x - 22) / 2 | 0)), z = Math.min(14, Math.max(0, (p.z + 15) / 2 | 0)); mask = J.pvs.mask[(p.y > 4 ? 315 : 0) + z * 21 + x]; }
     for (let i = 0; i < cells.length; i++) { const c = cells[i]; c.m.visible = !!vis[c.a] && (!c.b || (mask & c.b) !== 0); }
     extras.update(dt, p, vis, fog);
+    if (btm) btm.update(dt, p); // shows the hunt map you're in, only that one
   }
   const v = a => new V3(...a);
   // no monster ever spawns in, enters or is allowed to hunt in here: the Stump and both its tunnels, right up to their mouths
-  const isSafe = p => !(p.x > 23.6 && p.z > -20) && !(p.z < -27.5);
+  const isSafe = p => !areaOf(p) && (inRoom(p) || (!(p.x > 23.6 && p.z > -20) && !(p.z < -27.5)));
   const nav = J.nav ? { nodes: J.nav.p.map((p, i) => ({ p: v(p), n: v(J.nav.n[i]), area: J.nav.a[i] })), links: J.nav.l } : { nodes: [], links: [] };
   const sp = J.spawn || { lobby: { pos: [0, .05, 3.2], yaw: 0 }, forest: [{ pos: [0, .1, -32], yaw: 0 }], ward: [{ pos: [30, .1, 0], yaw: -Math.PI / 2 }] };
   const S = s => ({ pos: v(s.pos), yaw: s.yaw });
@@ -163,8 +172,44 @@ export async function buildWorld(scene, renderer) {
     while (out.length < count && c.length) { let b = 0, bd = -1; c.forEach((k, i) => { let d = k.p.distanceTo(mouth) * .8; for (const q of out) d = Math.min(d, k.p.distanceTo(q)); if (d > bd) { bd = d; b = i; } }); out.push(c.splice(b, 1)[0].p.clone()); } return out;
   }, rdir = new V3();
   const monsterSpawns = { forest: farSpots('forest', new V3(-.3, 0, -28), 10, p => p.y < 1.6), ward: farSpots('ward', new V3(24, 0, 0), 10, p => p.x > 25) };
-  return { group: root, colliderGeometry, bvh, surfaceOf, spawn: { lobby: S(sp.lobby), forest: sp.forest.map(S), ward: sp.ward.map(S) }, nav, areaAt, isSafe, monsterSpawns,
+  // A room somewhere the maps aren't (monsterroom.js): its box joins areaAt/isSafe/update, its solid parts join the collider.
+  // Call before the Collider is built. parts: BufferGeometry[] in world space, userData.surface a collider type name ('metal'...).
+  function addRoom(room) {
+    if (room.box) rooms.push(room.box.clone());
+    mergeParts(room.colliderParts);
+  }
+  // The Be the Monster maps (btmmaps.js createBtmMaps): like addRoom, before the Collider is built. Each map's box becomes an area
+  // (areaAt -> its id, never safe, its own look), its parts join the collider, its spawns join spawn/monsterSpawns under its id,
+  // and world.update() runs btm.update() (only the map you're in is drawn; everything else is hidden while you're in one).
+  function addArea(b) {
+    btm = api.btm = b; for (const m of b.list || Object.values(b.maps)) { areas.push({ id: m.id, box: m.box.clone() }); api.spawn[m.id] = m.spawns; api.monsterSpawns[m.id] = m.monsterSpawns.map(s => s.pos); }
+    for (const k in b.looks || {}) addLook(k, b.looks[k]);
+    mergeParts(b.parts); api.areaIds = areas.map(a => a.id);
+  }
+  function mergeParts(list) {
+    const parts = (list || []).filter(g => g && g.attributes && g.attributes.position); if (!parts.length) return;
+    const base = api.colliderGeometry.attributes.position.array, old = api.colliderGeometry.index.array; let nv = base.length / 3, ni = old.length;
+    for (const g of parts) { nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+    const P = new Float32Array(nv * 3), I = new Uint32Array(ni), Ty = new Uint8Array(nv); P.set(base); I.set(old); Ty.set(vTypes);
+    let v = base.length / 3, i = old.length;
+    for (const g of parts) {
+      const a = g.attributes.position, t = Math.max(0, C.types.indexOf(g.userData.surface || 'concrete')), v0 = v;
+      for (let k = 0; k < a.count; k++, v++) { P[v * 3] = a.getX(k); P[v * 3 + 1] = a.getY(k); P[v * 3 + 2] = a.getZ(k); Ty[v] = t; }
+      if (g.index) for (let k = 0; k < g.index.count; k++) I[i++] = v0 + g.index.getX(k); else for (let k = 0; k < a.count; k++) I[i++] = v0 + k;
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(new THREE.BufferAttribute(I, 1));
+    bvh = new MeshBVH(geo, { maxLeafTris: 8 }); geo.boundsTree = bvh; cIdx = geo.index.array; vTypes = Ty; api.colliderGeometry = geo; api.bvh = bvh; // the BVH reorders faces, never vertices
+  }
+  // The baked light (what the world shader multiplies its colours by) averaged over the Stump's surface near p, for props that must sit in it.
+  function lightAt(p, r = 1.2) {
+    const out = new THREE.Color(0, 0, 0), q = new V3(); let n = 0;
+    for (const c of cells) { const g = c.m.geometry; if (c.a !== areaAt(p) && !(c.a.startsWith('tunnel'))) continue; if (!g.boundingSphere) continue; q.copy(g.boundingSphere.center).applyMatrix4(c.m.matrixWorld); if (q.distanceTo(p) > g.boundingSphere.radius * 32.767 + r) continue;
+      const P = g.attributes.position, L = g.attributes.aL; for (let k = 0; k < P.count; k++) { q.fromBufferAttribute(P, k).applyMatrix4(c.m.matrixWorld); if (q.distanceToSquared(p) > r * r) continue; const x = L.getX(k), y = L.getY(k), z = L.getZ(k); out.r += x * x * 4; out.g += y * y * 4; out.b += z * z * 4; n++; } }
+    return n ? out.multiplyScalar(1.55 / n) : out.setRGB(.6, .5, .42);
+  }
+  const api = { group: root, colliderGeometry, bvh, surfaceOf, addRoom, addArea, areaIds: [], ambienceOf: a => (btm && btm.amb && btm.amb[a]) || a, inRoom, lightAt, spawn: { lobby: S(sp.lobby), forest: sp.forest.map(S), ward: sp.ward.map(S) }, nav, areaAt, isSafe, monsterSpawns,
     generators: extras.generators, exits: extras.exits, terminalPos: v(J.terminal?.pos || [-2.1, 0, 1.5]), terminalYaw: J.terminal?.yaw ?? 1, killY: -8, update, raycast, lights: { hemi, sun } };
+  return api;
 }
 
 async function buildExtras(root, J, T) {

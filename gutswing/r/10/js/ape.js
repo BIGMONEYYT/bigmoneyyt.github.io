@@ -46,14 +46,34 @@ export function stitch(A, key, groups) {
 
 // ------------------------------------------------------------------ shared creature shader
 export const MAXW = 6;
+// Bloodshot eyes (imposter, r/10). The ape's right eyeball in bind space (ape_model.py head(): centre and radius after the
+// head's HEADK scale; both apes share it, x is mirrored for the left eye). uBS 0..1 turns the whites red with veins that
+// fade out with distance instead of shimmering, the iris hot red, the lids raw, plus a red glow so it reads at 6-8 m.
+// Only the eyeball itself (low roughness in the mask inside the sphere) and the skin just around it are touched; at uBS 0
+// the branch is skipped and nothing else changes. Same draw call, one float uniform.
+const EYE = [.0464, .0150, -.1102, .0258];
+const EYE_GLSL = `
+        if (uBS > .004) { vec3 q = vec3(abs(vB.x), vB.y, vB.z) - uEye.xyz; float d = length(q)/uEye.w;
+          if (d < 1.7) {
+            float e = (1.0-smoothstep(1.12,1.22,d))*(1.0-smoothstep(.28,.36,mk.g)), lid = (1.0-smoothstep(1.04,1.60,d))*(1.0-e);
+            float rr = length(q.xy)/uEye.w, an = atan(q.y, q.x), front = 1.0-smoothstep(-.35,.15,q.z/uEye.w);
+            float n1 = an*1.4324 + .10*sin(rr*7.0+an*5.0) + .05*sin(rr*23.0+an*2.0), n2 = an*2.7056 + .14*sin(rr*11.0-an*4.0) + .07*sin(rr*29.0)+.4;   // 9 and 17 veins round the eye
+            float w1 = fwidth(n1), w2 = fwidth(n2), v1 = 1.0-smoothstep(.06, .0601+w1*1.5, abs(fract(n1)-.5)), v2 = 1.0-smoothstep(.04, .0401+w2*1.5, abs(fract(n2)-.5));
+            float vein = max(v1*(1.0-smoothstep(.12,.40,w1)), v2*smoothstep(.55,.95,rr)*(1.0-smoothstep(.10,.30,w2)))*smoothstep(.30,.70,rr);
+            float iris = (1.0-smoothstep(.50,.64,rr))*front, keep = smoothstep(.025,.07,dot(alb,vec3(.333)));      // the pupil stays black
+            vec3 sc = mix(vec3(.60,.070,.050), vec3(.26,.006,.008), vein), ir = vec3(.80,.045,.015);
+            alb = mix(alb, mix(sc, ir, iris*keep), e*uBS*mix(.92, keep, iris));
+            alb = mix(alb, alb*vec3(1.30,.50,.45)+vec3(.045,.0,.0), lid*uBS*.65);
+            gBS = e*uBS*mix(1.0,keep,iris)*(.35+.65*iris)*(1.0-.55*vein) + lid*uBS*.05; gRough = mix(gRough, .10, e*uBS); } }`;
 export function creatureMaterial(A, opt = {}) {
   const U = opt.U || {
     uN: { value: A.n }, uM: { value: A.m }, uTint: { value: new THREE.Color(1, 1, 1) }, uBlood: { value: 0 }, uWn: { value: 0 },
-    uW: { value: Array.from({ length: MAXW }, () => new THREE.Vector4(0, 0, 0, 0)) }, uGlow: { value: opt.glow ?? 1 }, uRim: { value: opt.rim ?? 1 }, uGore: opt.palette ?? gorePalette, uFl: { value: new THREE.Vector4(0, 0, 0, 0) }, uHF: { value: new THREE.Vector3(0, 0, 0) }, uHI: { value: new THREE.Vector2(0, 0) }
+    uW: { value: Array.from({ length: MAXW }, () => new THREE.Vector4(0, 0, 0, 0)) }, uGlow: { value: opt.glow ?? 1 }, uRim: { value: opt.rim ?? 1 }, uGore: opt.palette ?? gorePalette, uFl: { value: new THREE.Vector4(0, 0, 0, 0) }, uHF: { value: new THREE.Vector3(0, 0, 0) }, uHI: { value: new THREE.Vector2(0, 0) },
+    uBS: { value: 0 }, uEye: { value: new THREE.Vector4(EYE[0], EYE[1], EYE[2], EYE[3]) }
   };
   const mat = new THREE.MeshStandardMaterial({ map: opt.px ? A.px : A.c, roughness: 1, metalness: 0, flatShading: true });
   mat.userData.U = U;
-  const skinned = opt.skinned !== false;
+  const skinned = opt.skinned !== false, eyes = !!opt.eyes && !opt.px;
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader
@@ -74,7 +94,7 @@ export function creatureMaterial(A, opt = {}) {
       .replace('#include <common>', `#include <common>
         varying mat3 vSk; varying vec3 vB; varying vec2 vEx;
         uniform sampler2D uN, uM; uniform vec3 uTint; uniform float uBlood, uGlow, uRim; uniform int uWn; uniform vec4 uW[${MAXW}]; uniform vec3 uGore[3];
-        float gWet, gGlow, gRough;${opt.wax ? ' uniform vec4 uFl; uniform vec3 uHF; uniform vec2 uHI; float gWax;' : ''}`)
+        float gWet, gGlow, gRough;${opt.wax ? ' uniform vec4 uFl; uniform vec3 uHF; uniform vec2 uHI; float gWax;' : ''}${eyes ? ' uniform float uBS; uniform vec4 uEye; float gBS = 0.0;' : ''}`)
       .replace('#include <map_fragment>', `
         vec3 alb = texture2D(map, vMapUv).rgb, mk = texture2D(uM, vMapUv).rgb, nt = texture2D(uN, vMapUv).xyz*2.0-1.0;
         gRough = mk.g; gWet = min(mk.b*2.0,1.0); gGlow = max(mk.b*2.0-1.0,0.0);
@@ -84,7 +104,7 @@ export function creatureMaterial(A, opt = {}) {
         #else
           ${opt.wax ? 'gWax = mk.r;' : 'alb *= mix(vec3(1.0), uTint, mk.r);'}
         #endif
-        float jag = dot(nt, vec3(.55,.35,-.5)) + (mk.g-.6)*1.5;
+${eyes ? EYE_GLSL + '\n' : ''}        float jag = dot(nt, vec3(.55,.35,-.5)) + (mk.g-.6)*1.5;
         float bl = 0.0, deep = 0.0, lip = 0.0;
         if (uBlood > 0.004) { float e = vEx.x + jag*.30 + .10*sin(vB.x*47.0+vB.y*39.0)*sin(vB.z*53.0-vB.y*27.0); bl = smoothstep(1.06-uBlood*.62, 1.20-uBlood*.62, e)*step(.05,vEx.x); }
         for (int i=0;i<${MAXW};i++) { if (i>=uWn) break; vec3 q = vB-uW[i].xyz; float r = uW[i].w; vec3 s = q; s.y *= s.y<0.0 ? .40 : 1.15; float d = length(s)/r + jag*.42;
@@ -111,7 +131,8 @@ export function creatureMaterial(A, opt = {}) {
           outgoingLight += diffuseColor.rgb*dot(amb,vec3(.30,.50,.20))*.34; // colourless fill, so skin does not go black under blue light
           outgoingLight += uRim*fr*(.35+.65*(.5+.5*dot(normal,up)))*(amb*.16+.018)*(diffuseColor.rgb*2.2+.05);
           float gl = (1.0-gRough)*(1.0-gRough); outgoingLight += (amb*.22+.02)*gl*(.10+.9*fr)*smoothstep(.45,.95,sky+.08*jag)*(.35+1.5*gWet);
-          outgoingLight += alb*gGlow*uGlow*1.6;
+          outgoingLight += alb*gGlow*uGlow*1.6;${eyes ? `
+          if (gBS > 0.0) outgoingLight += vec3(1.0,.045,.025)*gBS;` : ''}
           ${opt.wax ? `{ vec3 q = vB-uFl.xyz; float d2 = dot(q,q); // wax drinks the light of its own wick
             float th = .55+.45*fr; vec3 deepc = vec3(1.0,.36,.07), nearc = vec3(1.0,.70,.32); float g1 = 1.0/(1.0+d2*170.0), g2 = 1.0/(1.0+d2*26.0);
             outgoingLight += alb*(nearc*g1*2.6+deepc*g2*.85)*th*uFl.w*(.18+.82*gWax)*(1.0-gGlow);
@@ -120,7 +141,7 @@ export function creatureMaterial(A, opt = {}) {
               float h = uHI.x/(1.0+dot(r1,r1)*120.0) + uHI.y/(1.0+dot(r2,r2)*120.0); outgoingLight += alb*vec3(1.0,.50,.15)*h*th*(.30+.70*gWax)*(1.0-gGlow); } }` : ''} }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'guts-creature-' + skinned + (opt.fog ?? 1) + (opt.wax ? 'w' : '') + (opt.px ? 'p' : '');
+  mat.customProgramCacheKey = () => 'guts-creature-' + skinned + (opt.fog ?? 1) + (opt.wax ? 'w' : '') + (opt.px ? 'p' : '') + (eyes ? 'e' : '');
   return mat;
 }
 /** Shared blood colours (gore.js swaps them for goo mode): light, dark, deep. */
@@ -181,7 +202,25 @@ export function gripQuat(out, side, fingers, palmNormal) {
 // ------------------------------------------------------------------ assets
 let CLEAN = null, ROT = null, loading = null;
 const loadPx = n => loadTex(n, true).then(t => { t.magFilter = THREE.NearestFilter; return t; });
-export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot'), loadPx('ape_px_c.webp'), loadPx('rot_px_c.webp')]).then(([a, b, pa, pb]) => { CLEAN = prep(a); ROT = prep(b); CLEAN.px = pa; ROT.px = pb; }); }
+export function loadApe() { return loading ||= Promise.all([loadCharacter('ape'), loadCharacter('rot'), loadPx('ape_px_c.webp'), loadPx('rot_px_c.webp')]).then(([a, b, pa, pb]) => { CLEAN = wristChain(prep(a)); ROT = wristChain(prep(b)); CLEAN.px = pa; ROT.px = pb; }); }
+// Wrist mend (r/9, user: "the hand is only partially connected to the arm"). The wrist is bent ~90 degrees in almost every
+// pose (knuckle-walking hands), and its skin was a plain linear blend of two bones that far apart (fore3 and hand): the blend
+// band pinched to a thin neck and its inner side folded through itself, so the hand looked stuck on the side of the arm.
+// Fix at load time, without touching the asset: WRIST_K extra bones per side sit between fore3 and hand, all pivoting on the
+// wrist, each turned part of the way (slerp). A vertex's fore3+hand weight is handed to the two chain bones either side of
+// its hand share, so the bend is spread evenly over the same band. Bind pose, vertices outside the band and the look are unchanged.
+const WRIST_K = 3;
+function wristChain(A) {
+  const nb = A.head.bones.length, I = A.I, si = A.at.skinIndex.array, sw = A.at.skinWeight.array, n = si.length / 4, ids = o => Array.from({ length: WRIST_K }, (_, k) => nb + o + k);
+  A.WR = { R: ids(0), L: ids(WRIST_K) };
+  for (const s of ['R', 'L']) {
+    const f3 = I['fore3' + s], h = I['hand' + s], ch = [f3, ...A.WR[s], h];
+    for (let v = 0; v < n; v++) { const o = v * 4; let jf = -1, jh = -1; for (let k = 0; k < 4; k++) { if (!sw[o + k]) continue; if (si[o + k] === f3) jf = k; else if (si[o + k] === h) jh = k; }
+      if (jf < 0 || jh < 0) continue; const c = sw[o + jf] + sw[o + jh], x = sw[o + jh] / c * (WRIST_K + 1), seg = Math.min(WRIST_K, Math.floor(x)), u = x - seg, wa = Math.round(c * (1 - u));
+      si[o + jf] = ch[seg]; sw[o + jf] = wa; si[o + jh] = ch[Math.min(seg + 1, WRIST_K + 1)]; sw[o + jh] = c - wa; }
+  }
+  A.at.skinIndex.needsUpdate = true; A.at.skinWeight.needsUpdate = true; A.nBones = nb + 2 * WRIST_K; return A;
+}
 export function prep(A) {
   const h = A.head, I = {}; h.bones.forEach((b, i) => I[b] = i); A.I = I; A.J = h.joints.map(j => new V3().fromArray(j)); A.fn = Object.keys(h.fing);
   A.pivot = h.pivot ? new V3().fromArray(h.pivot) : new V3();
@@ -223,7 +262,15 @@ function pxGeometry(A, st, lod) {
   g.addGroup(0, nb, 0); g.addGroup(nb, n - nb, 1);
   g.boundingSphere = new THREE.Sphere(new V3(), 3); A.geos.set(key, g); return g;
 }
-const APE_DEF = { name: 'ape', assets: () => [CLEAN, ROT], mats: [{}, { glow: 1.5, rim: 1.3 }], px: true };
+const APE_DEF = { name: 'ape', assets: () => [CLEAN, ROT], mats: [{ eyes: true }, { glow: 1.5, rim: 1.3, eyes: true }], px: true };
+/** Imposter eye flashes, the same on every headset for the same clock and seed: 0 most of the time, a ~1.6 s
+ *  flash (fast rise, hold, fade) every 10-25 s. t in seconds (e.g. the round's shared clock), seed any number. */
+export function bloodshotAt(t, seed = 0) {
+  if (!(t >= 0)) return 0; let k = 0, t0 = 0;
+  for (; k < 4096; k++) { const h = Math.sin((k + 1) * 12.9898 + seed * 78.233) * 43758.5453, gap = 10 + 15 * (h - Math.floor(h)); if (t < t0 + gap) break; t0 += gap; }
+  if (!k) return 0; const x = t - t0; // the k-th flash started at t0
+  return x < .18 ? x / .18 : x < 1.1 ? 1 : x < 1.6 ? 1 - (x - 1.1) / .5 : 0;
+}
 export function createApe({ color = 0x8a4b22, local = false } = {}) {
   if (!CLEAN) throw new Error('await loadApe() first');
   return createBody(APE_DEF, { color, local });
@@ -231,7 +278,7 @@ export function createApe({ color = 0x8a4b22, local = false } = {}) {
 /** def: {name, assets():[main, infected?], mats:[material options], color?, curl?, elbow?:'high', lod?} */
 export function createBody(def, { color, local = false } = {}) {
   const [CLEAN, ROT] = def.assets(), group = new THREE.Group(); group.name = def.name;
-  const rig = makeRig(CLEAN.head.bones.length), M = rig.M, curlMax = def.curl || CURL, fnames = CLEAN.fn, lk = def.lod || 1;
+  const rig = makeRig(CLEAN.nBones || CLEAN.head.bones.length), M = rig.M, curlMax = def.curl || CURL, fnames = CLEAN.fn, lk = def.lod || 1;
   const mats = [creatureMaterial(CLEAN, def.mats[0])]; if (ROT) mats.push(creatureMaterial(ROT, def.mats[1]));
   const px = !!(def.px && CLEAN.px), pxm = px ? mats.map((m, i) => creatureMaterial(i ? ROT : CLEAN, { ...def.mats[i], px: true, U: m.userData.U })) : null;
   const matFor = i => px ? [mats[i], pxm[i]] : mats[i];
@@ -313,9 +360,13 @@ export function createBody(def, { color, local = false } = {}) {
     const ka = ar.ka;
     _qt.setFromAxisAngle(K.A, T0 * .48); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
     _qt.setFromAxisAngle(K.A, T0 * .70); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore2], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * 1));
-    _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75));
+    _qt.setFromAxisAngle(K.A, T0 * .90); _qr.copy(Qf).multiply(_qt); boneMat(M[b.fore3], E, _qr, K.E, K.A, ka, gr * (1 + (slim - 1) * .75)); const r3 = gr * (1 + (slim - 1) * .75); _wq3.copy(_qr);
     let sq = 0; if (def.clench) { sq = sstep(.62, .98, ar.curl.m) * def.clench; if (sq > .001) { _g.copy(K.N).applyQuaternion(Qhand); _q.setFromAxisAngle(_g, .05 * sq * Math.sin(st.t * 39 + sg)); Qhand.premultiply(_q); } }
-    boneMat(M[b.hand], P, Qhand, K.palm, K.F, gr * (1 + .10 * sq), gr * (1 + .16 * sq));
+    // a regrowing hand grows out of the wrist (it used to shrink towards the palm and float up to 6 cm off the forearm's end)
+    if (gr !== 1) boneMat(M[b.hand], W, Qhand, K.W, K.F, gr * (1 + .10 * sq), gr * (1 + .16 * sq)); else boneMat(M[b.hand], P, Qhand, K.palm, K.F, 1 + .10 * sq, 1 + .16 * sq);
+    if (A.WR) { // wrist chain: each bone turned t of the way from the forearm's end to the hand, pivoting where both put the wrist
+      const wr = A.WR[sg > 0 ? 'R' : 'L'], kh = gr * (1 + .10 * sq), rh = gr * (1 + .16 * sq); _wh.copy(K.W).applyMatrix4(M[b.hand]);
+      for (let j = 0; j < wr.length; j++) { const t = (j + 1) / (wr.length + 1); _wq.copy(_wq3).slerp(Qhand, t); _wp.copy(W).lerp(_wh, t); boneMat(M[wr[j]], _wp, _wq, K.W, K.A, ka + (kh - ka) * t, r3 + (rh - r3) * t); } }
     // ---- fingers
     const flat = plant * .14 * (1 - sstep(.07, .16, P.y - floorY)); const fi = fingers, cu = ar.curl, a = damp(26, dt), cl = st.sev[ar.side] ? .45 : 1;
     cu.i += (clamp(fi ? fi.index ?? 0 : .15, 0, 1) - cu.i) * a; cu.m += (clamp(fi ? fi.grip ?? 0 : .2, 0, 1) - cu.m) * a; cu.t += (clamp(fi ? fi.thumb ?? 0 : .2, 0, 1) - cu.t) * a; cu.r = cu.m;
@@ -392,6 +443,8 @@ export function createBody(def, { color, local = false } = {}) {
     setColor(hex) { tint.set(hex); if (def.fixed) return; for (const m of mats) { const c = m.userData.U.uTint.value; c.copy(tint).multiplyScalar(2.05); if (m === mats[1]) { const l = .3 * c.r + .5 * c.g + .2 * c.b; c.lerp(_col.setRGB(l * 1.02 + .10, l * 1.0 + .10, l * .72 + .05), .55); } } },
     setInfected(b) { if (!ROT || b === st.infected) return; st.infected = !!b; refresh(); },
     setBlood(x) { for (const m of mats) m.userData.U.uBlood.value = clamp(x, 0, 1); },
+    /** Apes only (clean and rot): 0 normal .. 1 fully bloodshot, glowing red eyes. First person has no head: no-op there. */
+    setBloodshot(f) { if (st.local || !def.mats[0].eyes) return; f = clamp(+f || 0, 0, 1); for (const m of mats) m.userData.U.uBS.value = f; },
     /** wax only: how brightly each hand's fire lights its own skin, 0..~2 */
     setHandFire(l, r) { for (const m of mats) m.userData.U.uHI.value.set(+r || 0, +l || 0); },
     sever(side) { if (st.sev[side]) return; st.sev[side] = true; arms[side].grow = .25; arms[side].gt = 0; refresh(); },
@@ -415,3 +468,4 @@ export function createBody(def, { color, local = false } = {}) {
 }
 const HANG = 1.3, BOTTOM = .483, SIDES = ['left', 'right'], ZERO = new V3(), FWD = new V3(0, 0, 1), _col = new THREE.Color();
 const _x = new V3(), _y = new V3(), _z = new V3(), _qs = new Q4(), _qt = new Q4(), _qr = new Q4();
+const _wq = new Q4(), _wq3 = new Q4(), _wp = new V3(), _wh = new V3();
