@@ -168,3 +168,66 @@ Keep state changes going through small functions (setBlock, inventory.add/remove
 No browser or headset in this sandbox. Node tests only: put them in /home/claude/blockbound-tools/<A|B|C>/ (outside the repo).
 `import 'three'` works from /home/claude (node_modules/three links to the vendored build). Keep DOM/WebGL use behind
 functions so pure parts are testable. Before finishing, `node --check` every file you own and run your tests.
+
+# UPDATE 2 (Jan 2): bigger player, Gilla-style hands and arms, crafting, stations
+Release folder: r/2 (copy of r/1). Edit ONLY r/2. Block ids 31..43 added in r/2/js/blocks.js (BENCH, CHEST x4 facings,
+FURNACE x4, FURNACE_LIT x4; fields station, facing, base, front tile; helpers FACING, withFacing, facingToward).
+Coal Ore now drops item 273 (Coal), Glint Ore drops 277 (Glint Gem).
+
+## Player size (lead + B)
+settings.playerScale = S (default 1.8). main.js scales the rig (rig.scale = S, so the world looks smaller and you are
+about 2 blocks tall) and feeds loco local poses multiplied by S. B adds `loco.setScale(S)` that scales every length in
+the movement (arm length, head/body/hand radii, body offsets, unstick distance, velocityLimit, swim constants, floating
+height) and jump caps by sqrt(S); exposes `loco.scale`. At S = 1 everything must behave exactly as before.
+Everyone: read `loco.scale` (default 1) for anything sized to the body: hands mesh, held items, wrist HUD, panels,
+reach, magnet radius, head/body checks in placing, swing-speed thresholds (world speeds grow by S).
+
+## Item ids (C adds them to items.js; tools stay 256..271)
+272 STICK, 273 COAL, 274 CHARCOAL, 275 IRON_INGOT, 276 GOLD_INGOT, 277 GLINT_GEM. Materials stack to 64.
+
+## Recipes (A writes r/2/js/recipes.js — pure data + matching, node testable)
+`matchRecipe(grid, w)` grid = array of w*w item ids (0 empty, w 2 or 3) -> { id, count } | null. Shaped recipes match
+anywhere in the grid and mirrored left/right; shapeless where marked. `craft(grid, w)` -> consumes one of each used
+input and returns the result. Block ids with facings count as their `base`. Logs = OAK_LOG or PINE_LOG.
+Standard genre recipes (mechanics only):
+- log -> 4 planks (any slot); 2 planks stacked vertically -> 4 sticks; 2x2 planks -> Crafting Bench;
+  8 planks ring (3x3, centre empty) -> Chest; 8 cobble (or mossy cobble / basalt) ring -> Furnace; 2x2 sand -> Sandstone.
+- Tools from material M (planks -> wood, cobble/basalt -> stone, iron ingot -> iron, glint gem -> glint) and sticks S:
+  pick = MMM/.S./.S.  axe = MM./MS./.S. (mirrored too)  shovel = .M./.S./.S.  blade = .M./.M./.S.
+Smelting (furnace): iron ore -> iron ingot, gold ore -> gold ingot, sand -> glass, cobble -> stone, log -> charcoal,
+clay -> (nothing yet). 10 s per item. Fuel seconds: coal 80, charcoal 80, log 15, planks 15, bench 15, chest 15, stick 5,
+wooden tools 10.
+
+## Stations (A writes r/2/js/stations.js; C draws and drives the panels)
+`createStations(world)` -> st: `st.at(x,y,z)` -> station state for a station block (created on first use), kinds:
+bench (no storage: its 3x3 grid is returned to the player when the panel closes), chest { slots[27] }, furnace
+{ input, fuel, output (each {id,count}|null), burn, burnMax, cook } ticked in `st.update(dt)` for furnaces in loaded
+chunks (swaps FURNACE* <-> FURNACE_LIT* keeping the facing), `st.broken(x,y,z)` -> list of stacks to drop (C spawns
+them), persisted via `world.blockData` (A adds to world.js + store.js: get(x,y,z), set(x,y,z,obj), delete; saved with
+the world edits; cleared automatically when setBlock changes the block's base). Chest slots use plain {id,count} stacks.
+
+## Opening panels (C)
+Inventory button: B (right) or Y (left), laptop Tab. If a hand is touching a station block (hands.touching(side)
+from B, or the hand tip inside/within 0.15*S of the block), or else the head ray hits a station within 3*S m, the same
+button opens THAT station's panel; otherwise the player's own panel (36 slots + 2x2 crafting + output). Bench panel:
+3x3 + output + player slots. Chest: 27 + player slots. Furnace: input, fuel, output, flame + arrow progress + player slots.
+Closing returns items left in crafting grids to the inventory (or drops them). Walking away (> 4*S m) closes it.
+Poke slots with the right knuckles or point + trigger, as before. Taking the output crafts once.
+
+## Controls (unchanged, confirm): index trigger (small, front) = dig with the mining fist; grip (big, side) = place.
+Placing a station block turns its front to face the player (facingToward + withFacing). If the ghost cell in front of the
+hand isn't valid, fall back to a short ray from the right hand (1.5*S m) and place on the face it hits.
+
+## Hands and arms (B) — look like Gilla's, but made by us
+We may NOT copy Gilla's model (its licence forbids use in other games). Build our own in that style, using the user's own
+GUTSWING hand work as reference (gutswing/r/10/js/ape.js hand(), pxGeometry; /mnt/project-files/gutswing-hand/*.png are
+pictures of it): big chunky low-poly ape hands, flat facets, thumb + two thick fingers, dark nails, finger crease
+stripes, warm dark fur on the back, lighter palm; thumb follows the face buttons, index follows the trigger, the other
+finger follows the grip. Visible arms like Gilla: upper arm + forearm from a shoulder estimated from the head (down and
+to the side, following head yaw) to the wrist. When the real arm is straight the drawn arm is straight (arm length taken
+from the player's reach, stretch slightly rather than break); when the hand comes closer the elbow bends DOWN and OUTWARD,
+never inward across the body. Scaled by loco.scale. One or two draw calls.
+
+## Swim sound (C)
+Strokes/splashes were weird and too loud: much quieter, softer (low-passed water swish, no harsh burst), rate-limited,
+no slap + splash + stroke stacking on one hand entry.

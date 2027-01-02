@@ -1,0 +1,521 @@
+// BLOCKBOUND gameplay: the mining fist (index trigger held + a hard swing breaks blocks), held tools, dropping and picking
+// up, placing the held block where your right hand is (grip), the hotbar, the inventory button that opens your pack or the
+// station your hand is on / you look at (B or Y, laptop Tab), the pack/bench/chest/furnace panels, water sounds,
+// ambience, and saving the player (position, facing, inventory). main.js wires loco.onTouch -> gp.onTouch and calls
+// gp.update. The player is loco.scale (S) times real size: every length and speed below is for S = 1 and grows by S.
+import * as THREE from 'three';
+import { BLOCKS, SOLID, CROSS, LIQUID, AIR, UNLOADED, B, replaceable, withFacing, facingToward } from './blocks.js';
+import { Inventory, HOTBAR } from './inventory.js';
+import { itemInfo, isBlockItem, isTool, isMaterial, toolPower, makeItemMesh, toolHeadOffset, blockColour } from './items.js';
+import { createDrops } from './drops.js';
+import { createHud } from './hud.js';
+import { createPanels } from './panels.js';
+import { createFx, CRACK_STAGES } from './fx.js';
+import { createAmbience } from './ambience.js';
+
+export const STRIKE = { minSpeed: 1.2, fullSpeed: 3.0, cooldown: 0.16, decayAfter: 2.5, decayTime: 1.5, reach: 4.5, laptopRate: 0.25, toolSpeed: 2.0 };
+export const BODY = { headR: 0.15, bodyR: 0.15, bodyDown: 0.7 }; // head sphere + a short body below it (hands are the legs)
+// station: head ray to open a station; touch: a hand this close to a station opens it; placeRay: fallback placing ray;
+// ghost: the cell this far in front of the knuckles; magnet/grab: drop pickup radius (grab = grip closed)
+export const REACH = { station: 3, touch: 0.15, placeRay: 1.5, ghost: 0.1, magnet: 1.0, grab: 1.5, placeBuffer: 0.25 };
+// Water sounds: one quiet sound per hand at a time. Gaps in seconds, speeds in m/s (x S), gains are the loudest they get.
+export const WATER_SOUND = { splashGap: 0.5, strokeGap: 0.6, anyGap: 0.22, entrySpeed: 0.7, strokeSpeed: 1.8, wetFor: 0.15, splashMax: 0.3, strokeMax: 0.18, under: 0.6 };
+export const SAVE_KEY = 'blockbound.player.v1';
+
+// How hard a swing at this speed (m/s) hits: 0 below the threshold, 0.35 just over it, 1 at full speed. S = player scale.
+export function swingStrength(speed, S = 1) {
+  const lo = STRIKE.minSpeed * S, hi = STRIKE.fullSpeed * S;
+  if (!(speed >= lo)) return 0;
+  return Math.min(1, 0.35 + 0.65 * (speed - lo) / (hi - lo));
+}
+export const bodyFor = (S = 1) => (S === 1 ? BODY : { headR: BODY.headR * S, bodyR: BODY.bodyR * S, bodyDown: BODY.bodyDown * S });
+export const stationKind = (id) => { const b = BLOCKS[id]; return (b && b.station) || null; };
+const cellKey = (x, y, z) => ((x + 32768) * 65536 + (z + 32768)) * 128 + y;
+
+// Block damage bookkeeping. hit() adds damage = strength x tool multiplier; the block breaks at its hardness.
+// Damage left alone for decayAfter seconds drains away. Pure apart from world.getBlock/setBlock (tested in node).
+export class Breaker {
+  constructor(world) { this.world = world; this.map = new Map(); this.latest = []; this.stations = null; this.beforeBreak = null; }
+  hit(x, y, z, strength, itemId = 0) {
+    const w = this.world, id = w.getBlock(x, y, z), b = BLOCKS[id];
+    if (!b || id === AIR || id === UNLOADED || b.liquid || !(b.hardness > 0) || !(strength > 0)) return { state: 'none', id };
+    const power = toolPower(itemId, id), k = cellKey(x, y, z);
+    let e = this.map.get(k);
+    if (!e || e.id !== id) { e = { x, y, z, id, damage: 0, idle: 0, hardness: b.hardness, key: k }; this.map.set(k, e); }
+    e.damage += b.cross ? b.hardness : strength * power.mult; e.idle = 0;
+    this.latest = this.latest.filter((q) => q !== e); this.latest.unshift(e); if (this.latest.length > 4) this.latest.length = 4;
+    if (e.damage + 1e-6 < b.hardness) return { state: 'damaged', id, damage: e.damage, hardness: b.hardness, stage: this.stage(e) };
+    return this.breakAt(x, y, z, power.tier);
+  }
+  // Removes the block (water next to it flows into the hole) and says what drops; a plant on top goes with it.
+  breakAt(x, y, z, tier = 0) {
+    const w = this.world, id = w.getBlock(x, y, z), b = BLOCKS[id]; this.forget(x, y, z);
+    if (!b || id === AIR || id === UNLOADED || b.liquid) return { state: 'none', id };
+    const wet = !b.cross && (LIQUID[w.getBlock(x, y + 1, z)] || LIQUID[w.getBlock(x + 1, y, z)] || LIQUID[w.getBlock(x - 1, y, z)] || LIQUID[w.getBlock(x, y, z + 1)] || LIQUID[w.getBlock(x, y, z - 1)]);
+    // a station: close a panel that is open on it first, then take what is inside (it drops with the block)
+    let contents = null;
+    if (b.station) {
+      if (this.beforeBreak) { try { this.beforeBreak(x, y, z, id); } catch (e) { console.warn('beforeBreak', e); } }
+      if (this.stations && typeof this.stations.broken === 'function') { try { contents = this.stations.broken(x, y, z) || null; } catch (e) { console.warn('stations.broken', e); } }
+    }
+    w.setBlock(x, y, z, wet ? B.WATER : AIR);
+    const res = { state: 'broken', id, x, y, z, drop: tier >= (b.needs || 0) && b.drop != null ? b.drop : null, extra: null, contents: contents && contents.length ? contents : null };
+    const above = w.getBlock(x, y + 1, z);
+    if (!b.cross && CROSS[above]) { w.setBlock(x, y + 1, z, AIR); this.forget(x, y + 1, z); res.extra = { id: above, x, y: y + 1, z, drop: BLOCKS[above].drop }; }
+    return res;
+  }
+  forget(x, y, z) { const e = this.map.get(cellKey(x, y, z)); if (e) { this.map.delete(e.key); this.latest = this.latest.filter((q) => q !== e); } }
+  damageAt(x, y, z) { const e = this.map.get(cellKey(x, y, z)); return e ? e.damage : 0; }
+  stage(e) { return Math.min(CRACK_STAGES - 1, Math.floor(e.damage / e.hardness * CRACK_STAGES)); }
+  update(dt) {
+    if (!this.map.size) return;
+    for (const e of this.map.values()) {
+      e.idle += dt;
+      if (this.world.getBlock(e.x, e.y, e.z) !== e.id) { this.forget(e.x, e.y, e.z); continue; }
+      if (e.idle > STRIKE.decayAfter) { e.damage -= e.hardness / STRIKE.decayTime * dt; if (e.damage <= 0) this.forget(e.x, e.y, e.z); }
+    }
+  }
+}
+
+// The block a hand touched: step back from the hand's centre against the surface normal until a cell holds it.
+const TOUCH_STEPS = [0.02, 0.06, 0.1, 0.16, 0.24, 0.34];
+export function touchedBlock(world, point, normal, wantId, out, S = 1) {
+  const nx = normal ? normal.x : 0, ny = normal ? normal.y : 1, nz = normal ? normal.z : 0;
+  for (const d0 of TOUCH_STEPS) {
+    const d = d0 * S;
+    const x = Math.floor(point.x - nx * d), y = Math.floor(point.y - ny * d), z = Math.floor(point.z - nz * d), id = world.getBlock(x, y, z);
+    if (id === UNLOADED) return null;
+    if (wantId !== undefined && wantId !== null ? id === wantId : SOLID[id]) { out.x = x; out.y = y; out.z = z; out.id = id; return out; }
+  }
+  return wantId !== undefined && wantId !== null ? touchedBlock(world, point, normal, null, out, S) : null;
+}
+
+// Distance from a point to a unit cell box, squared.
+function cellDist2(px, py, pz, x, y, z) {
+  const dx = px < x ? x - px : px > x + 1 ? px - x - 1 : 0, dy = py < y ? y - py : py > y + 1 ? py - y - 1 : 0, dz = pz < z ? z - pz : pz > z + 1 ? pz - z - 1 : 0;
+  return dx * dx + dy * dy + dz * dz;
+}
+// Would a block here overlap the head sphere or the body capsule under it?
+export function hitsPlayer(x, y, z, head, o = BODY) {
+  if (!head) return false;
+  if (cellDist2(head.x, head.y, head.z, x, y, z) < o.headR * o.headR) return true;
+  const step = o.bodyDown / 7; // 0.1 m at S = 1
+  for (let d = step; d <= o.bodyDown + 1e-6; d += step) if (cellDist2(head.x, head.y - d, head.z, x, y, z) < o.bodyR * o.bodyR) return true;
+  return false;
+}
+// Can item id be placed at cell x,y,z? Replaceable cell, a solid face neighbour (plants: solid ground under them),
+// never water as an item, never inside the player.
+export function canPlace(world, x, y, z, id, head = null, o = BODY) {
+  if (!isBlockItem(id) || LIQUID[id] || id === UNLOADED) return false;
+  const cur = world.getBlock(x, y, z);
+  if (cur === UNLOADED || cur === id || !replaceable(cur)) return false;
+  if (CROSS[id]) { const under = world.getBlock(x, y - 1, z); return cur === AIR && under !== UNLOADED && SOLID[under] === 1; }
+  let touch = false;
+  for (const [dx, dy, dz] of NEIGH) { const n = world.getBlock(x + dx, y + dy, z + dz); if (n !== UNLOADED && SOLID[n]) { touch = true; break; } }
+  if (!touch) return false;
+  if (SOLID[id] && hitsPlayer(x, y, z, head, o)) return false;
+  return true;
+}
+const NEIGH = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+// The cell in front of the knuckles: tip + 0.1 m along the hand's forward.
+export function placeCell(tip, fwd, out, S = 1) { const k = REACH.ghost * S; out.x = Math.floor(tip.x + fwd.x * k); out.y = Math.floor(tip.y + fwd.y * k); out.z = Math.floor(tip.z + fwd.z * k); return out; }
+// Fallback placing: a short ray; the cell on the face it hits (a plant's own cell). null if nothing or no face (started inside).
+export function rayPlaceCell(world, o, d, dist, out) {
+  let hit = null; try { hit = world.raycast(o, d, dist); } catch { hit = null; }
+  if (!hit || hit.id === UNLOADED) return null;
+  if (CROSS[hit.id]) { out.x = hit.x; out.y = hit.y; out.z = hit.z; return out; }
+  const nx = hit.nx | 0, ny = hit.ny | 0, nz = hit.nz | 0; if (!nx && !ny && !nz) return null;
+  out.x = hit.x + nx; out.y = hit.y + ny; out.z = hit.z + nz; return out;
+}
+// The id actually put in the world: a block with a front turns it towards the player's head.
+export function placedId(id, x, z, head) { const b = BLOCKS[id]; return b && b.facing !== undefined && head ? withFacing(id, facingToward(x, z, head.x, head.z)) : id; }
+// A station block the point is in or within r of (nearest), or null.
+export function stationNear(world, p, r, out = {}) {
+  if (!p) return null; let best = Infinity, found = null;
+  for (let y = Math.floor(p.y - r); y <= Math.floor(p.y + r); y++) for (let z = Math.floor(p.z - r); z <= Math.floor(p.z + r); z++) for (let x = Math.floor(p.x - r); x <= Math.floor(p.x + r); x++) {
+    const id = world.getBlock(x, y, z); if (!stationKind(id)) continue;
+    const d2 = cellDist2(p.x, p.y, p.z, x, y, z); if (d2 <= r * r && d2 < best) { best = d2; out.x = x; out.y = y; out.z = z; out.id = id; found = out; }
+  }
+  return found;
+}
+// The station a ray (head or view) hits within maxDist, or null (a block in front of it hides it).
+export function stationLookedAt(world, o, d, maxDist) {
+  let hit = null; try { hit = world.raycast(o, d, maxDist); } catch { hit = null; }
+  return hit && stationKind(hit.id) ? { x: hit.x, y: hit.y, z: hit.z, id: hit.id } : null;
+}
+
+// ------------------------------------------------------------------ player save
+export function savePlayer(storage, name, data) {
+  if (!storage) return false;
+  try { let all = {}; try { all = JSON.parse(storage.getItem(SAVE_KEY) || '{}') || {}; } catch { all = {}; } all[name] = { v: 1, ...data, t: Date.now() }; storage.setItem(SAVE_KEY, JSON.stringify(all)); return true; } catch { return false; }
+}
+export function loadPlayer(storage, name) {
+  if (!storage) return null;
+  try { const all = JSON.parse(storage.getItem(SAVE_KEY) || '{}'); const p = all && all[name]; return p && p.v === 1 ? p : null; } catch { return null; }
+}
+
+// ------------------------------------------------------------------ the game
+const SIDES = ['left', 'right'], TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const num = (v) => (typeof v === 'number' && v === v ? v : 0);
+const yawOf = (q, tmp) => { tmp.set(0, 0, -1).applyQuaternion(q); return Math.hypot(tmp.x, tmp.z) > 0.05 ? Math.atan2(-tmp.x, -tmp.z) : 0; };
+
+// stations / recipes: pass them in (tests, or main.js owning them), or leave them out and gameplay loads recipes.js and
+// stations.js itself (createStations(world), ticked here). gp.ready resolves once they are in.
+export function createGameplay({ scene, camera, world, loco, hands = null, input, audio = null, settings = null, storage = undefined, stations: givenStations, recipes: givenRecipes }) {
+  const sound = audio || { play() {}, loop() { return { setGain() {}, setPos() {}, stop() {} }; } };
+  const store = storage !== undefined ? storage : (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
+  const atlas = world.atlas || null;
+  const inventory = new Inventory(36);
+  const drops = createDrops({ scene, world, inventory, audio: sound, atlas });
+  const fx = createFx({ scene, world });
+  const hud = createHud({ camera, scene, inventory, loco, atlas, audio: sound });
+  const panels = createPanels({ scene, inventory, loco, atlas, audio: sound, recipes: givenRecipes || null });
+  const breaker = new Breaker(world);
+  const ambience = createAmbience({ audio: sound, world, loco });
+  const saveName = () => world.saveName || ((settings && settings.get ? settings.get('world') : 'world1') + ':' + (settings && settings.get ? settings.get('seed') : 0));
+  const scale = () => (loco && loco.scale > 0 ? loco.scale : 1);
+
+  let stations = givenStations !== undefined ? givenStations : null, recipes = givenRecipes !== undefined ? givenRecipes : null, ownStations = false;
+  breaker.stations = stations;
+  const ready = (async () => {
+    if (givenRecipes === undefined) { try { recipes = await import('./recipes.js'); } catch (e) { console.warn('recipes.js', e); } }
+    panels.recipes = recipes;
+    if (givenStations === undefined && world.blockData) {
+      try { const m = await import('./stations.js'); stations = m.createStations(world); ownStations = true; } catch (e) { console.warn('stations.js', e); }
+    }
+    breaker.stations = stations;
+  })();
+  panels.onStation = (m) => { if (stations && m.at && typeof stations.changed === 'function') stations.changed(m.at.x, m.at.y, m.at.z); };
+  breaker.beforeBreak = (x, y, z) => { const m = panels.model; if (m && m.at && m.at.x === x && m.at.y === y && m.at.z === z) dropStacks(panels.close()); };
+
+  let time = 0, saveT = 0, fullT = 0, loaded = false, laptopHitT = 0, tabPressed = false, ownSet = -1, ownDelta = 0, shiftHeld = false, placeBuf = 0, waterAny = -9, heldT = 0;
+  const last = { left: -9, right: -9 }, toolArm = { ok: true, t: 0 };
+  const V = () => new THREE.Vector3();
+  const handState = () => ({ tip: V(), prev: V(), vel: V(), speed: 0, has: false, wet: false, wetT: 0, waterT: -9 });
+  const hand = { left: handState(), right: handState() };
+  const btnState = () => ({ trig: false, grip: false, a: false, b: false, trigDown: false, gripDown: false, aDown: false, bDown: false, flick: false, flickDir: 0 });
+  const btn = { left: btnState(), right: btnState() };
+  const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _s = V(), _q = new THREE.Quaternion(), _col = new THREE.Color(), cell = { x: 0, y: 0, z: 0, id: 0 }, ghost = { x: 0, y: 0, z: 0, ok: false, how: '' }, found = { x: 0, y: 0, z: 0, id: 0 };
+  const toolHead = { now: V(), prev: V(), has: false, id: 0 };
+  const targets = [{ p: loco.head, r: 1.0 }, { p: hand.left.tip, r: 1.0 }, { p: hand.right.tip, r: 1.0 }];
+
+  // laptop keys that the input object may not give (Tab opens the pack; digits/wheel if input has no hotbarSet; Shift)
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') shiftHeld = true;
+      if (!input.screen) return;
+      if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) tabPressed = true; }
+      else if (/^Digit[1-9]$/.test(e.code)) ownSet = +e.code.slice(5) - 1;
+    });
+    window.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftHeld = false; });
+    window.addEventListener('blur', () => { shiftHeld = false; });
+    window.addEventListener('wheel', (e) => { if (input.screen) ownDelta += Math.sign(e.deltaY); }, { passive: true });
+  }
+
+  // ---- held item in the right hand (sized for the player: S / the anchor's own world scale)
+  let heldId = -1, heldMesh = null, heldK = 0, fallbackAnchor = null;
+  const anchorOf = (side) => { try { const a = hands && hands.anchor && hands.anchor(side); if (a) return a; } catch { /* no anchor */ } if (!fallbackAnchor) { fallbackAnchor = new THREE.Group(); if (scene) scene.add(fallbackAnchor); } return fallbackAnchor; };
+  function heldScale() {
+    const a = anchorOf('right'); a.updateWorldMatrix(true, false); a.getWorldScale(_s);
+    const w = _s.x > 1e-6 && Number.isFinite(_s.x) ? _s.x : 1; return scale() / w;
+  }
+  function syncHeld(dt) {
+    const id = inventory.selectedId(); heldT -= dt;
+    let k = heldK; if (heldT <= 0 || id !== heldId) { heldT = 0.5; k = heldScale(); }
+    if (id === heldId && Math.abs(k - heldK) < 1e-3) return;
+    heldId = id; heldK = k;
+    if (heldMesh) { heldMesh.parent && heldMesh.parent.remove(heldMesh); heldMesh = null; }
+    if (!id) return;
+    heldMesh = makeItemMesh(id, atlas);
+    if (isTool(id)) { heldMesh.scale.setScalar(k); heldMesh.position.set(0, 0, 0); }
+    else if (isMaterial(id)) { heldMesh.scale.setScalar(k); heldMesh.position.set(0, 0.02 * k, 0.06 * k); }
+    else if (CROSS[id]) { heldMesh.scale.setScalar(0.2 * k); heldMesh.position.set(0, 0.06 * k, 0.05 * k); }
+    else { heldMesh.scale.setScalar(0.13 * k); heldMesh.position.set(0, 0.01 * k, 0.06 * k); }
+    anchorOf('right').add(heldMesh);
+  }
+  function selectionChanged() { const s = inventory.selectedStack(), info = s && itemInfo(s.id); hud.showName(info ? info.name : 'Empty hand'); sound.play('click', { gain: 0.45 }); }
+
+  // ---- input reading (uses the input's own edge flags when it has them)
+  function readButtons() {
+    for (const side of SIDES) {
+      const h = input[side] || {}, s = btn[side];
+      let trig = num(h.trigger) > 0.5, grip = (typeof h.grip === 'number' ? h.grip : h.fingers ? num(h.fingers.grip) : 0) > 0.6;
+      if (input.screen && side === 'right' && typeof h.grip !== 'number' && Array.isArray(input.buttons)) { trig = trig || !!input.buttons[0]; grip = !!input.buttons[1]; }
+      const a = typeof h.a === 'boolean' ? h.a : !!h.button, b = !!h.b;
+      s.trigDown = typeof h.triggerDown === 'boolean' ? h.triggerDown : trig && !s.trig;
+      s.gripDown = typeof h.gripDown === 'boolean' ? h.gripDown : grip && !s.grip;
+      s.aDown = typeof h.aDown === 'boolean' ? h.aDown : a && !s.a;
+      s.bDown = typeof h.bDown === 'boolean' ? h.bDown : b && !s.b;
+      s.trig = trig; s.grip = grip; s.a = a; s.b = b;
+      const sx = h.stick ? num(h.stick.x) : 0; s.flickDir = 0;
+      if (!s.flick && Math.abs(sx) > 0.7) { s.flick = true; s.flickDir = Math.sign(sx); } else if (Math.abs(sx) < 0.35) s.flick = false;
+      if (typeof h.stickFlick === 'number') s.flickDir = h.stickFlick;
+    }
+  }
+  function trackHands(dt) {
+    for (const side of SIDES) {
+      const h = hand[side], L = loco[side];
+      let got = false; try { if (hands && hands.tip) { hands.tip(side, h.tip); got = true; } } catch { got = false; }
+      if (!got && L && L.last) h.tip.copy(L.last);
+      if (h.has && dt > 0) { h.vel.subVectors(h.tip, h.prev).multiplyScalar(1 / dt); h.speed = Math.min(15 * scale(), h.vel.length()); } else h.speed = 0;
+      h.prev.copy(h.tip); h.has = true;
+    }
+  }
+  function handForward(side, out) {
+    const a = anchorOf(side);
+    if (a !== fallbackAnchor) { a.updateWorldMatrix(true, false); return a.getWorldDirection(out); }
+    const L = loco[side]; return out.set(0, 0, -1).applyQuaternion(L && L.rotation ? L.rotation : loco.rotation);
+  }
+  // input.aim (VR: right controller ray, laptop: the view) is in rig space, in real metres: the rig is S times bigger.
+  function aimRay(o, d) {
+    const a = input.aim; if (!a || !a.ok || !a.pos || !a.quat) return false;
+    o.copy(a.pos).multiplyScalar(scale()).applyQuaternion(loco.rotation).add(loco.position); _q.copy(loco.rotation).multiply(a.quat); d.set(0, 0, -1).applyQuaternion(_q); return true;
+  }
+  function headRay(o, d) { if (!loco.head || !loco.headRotation) return false; o.copy(loco.head); d.set(0, 0, -1).applyQuaternion(loco.headRotation); return true; }
+
+  // ---- breaking
+  function strike(side, x, y, z, strength, itemId, point, normal) {
+    if (time - last[side] < STRIKE.cooldown) return null; last[side] = time;
+    const res = breaker.hit(x, y, z, strength, itemId); if (res.state === 'none') return res;
+    const b = BLOCKS[res.id], fam = b.sound || 'stone', centre = _e.set(x + 0.5, y + 0.5, z + 0.5);
+    blockColour(res.id, atlas, _col);
+    if (res.state === 'damaged') {
+      sound.play('dig_' + fam, { pos: centre, gain: 0.45 + 0.5 * strength }); fx.burst(point || centre, normal, _col, 3 + (strength * 3 | 0), 1.4);
+      if (input.pulse) input.pulse(side, 0.25 + 0.45 * strength, 28);
+    } else broke(res, side, centre);
+    return res;
+  }
+  function broke(res, side, centre) {
+    const b = BLOCKS[res.id]; blockColour(res.id, atlas, _col);
+    sound.play('break_' + (b.sound || 'stone'), { pos: centre, gain: 0.9 }); fx.burst(centre, null, _col, b.cross ? 5 : 14, 2.2);
+    if (input.pulse && side) input.pulse(side, 0.85, 55);
+    if (res.drop != null) drops.spawn(res.drop, 1, centre);
+    if (res.contents) for (const s of res.contents) if (s && s.count > 0) drops.spawn(s.id, s.count, centre);
+    if (res.extra && res.extra.drop != null) drops.spawn(res.extra.drop, 1, _a.set(res.extra.x + 0.5, res.extra.y + 0.3, res.extra.z + 0.5));
+  }
+  // Plants go with any touch of a hand (running through grass, a swipe at a bloom).
+  function touchPlants() {
+    for (const side of SIDES) {
+      const h = hand[side]; if (h.speed < 0.4 * scale() && !btn[side].trig) continue;
+      for (let k = 0; k < 2; k++) {
+        const p = k ? loco[side] && loco[side].last : h.tip; if (!p) continue; const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z), id = world.getBlock(x, y, z);
+        if (!CROSS[id]) continue; const res = breaker.breakAt(x, y, z, 9); if (res.state === 'broken') broke(res, null, _e.set(x + 0.5, y + 0.3, z + 0.5));
+      }
+    }
+  }
+  // The held tool's head sweeping through a block at speed counts as a strike (trigger held, right hand).
+  function toolSweep(dt) {
+    const id = inventory.selectedId(); if (id !== toolHead.id) { toolHead.has = false; toolHead.id = id; }
+    if (!isTool(id) || input.screen) { toolHead.has = false; return; }
+    const a = anchorOf('right'); if (a === fallbackAnchor) { toolHead.has = false; return; }
+    a.updateWorldMatrix(true, false); toolHeadOffset(id, toolHead.now).multiplyScalar(heldK || 1); a.localToWorld(toolHead.now);
+    const inSolid = SOLID[world.getBlock(Math.floor(toolHead.now.x), Math.floor(toolHead.now.y), Math.floor(toolHead.now.z))] === 1;
+    if (!inSolid || time - toolArm.t > 0.35) toolArm.ok = true;
+    if (toolHead.has && btn.right.trig && toolArm.ok && dt > 0) {
+      _a.subVectors(toolHead.now, toolHead.prev); const len = _a.length(), speed = len / dt, S = scale();
+      if (speed > STRIKE.toolSpeed * S && len > 1e-4) {
+        _a.multiplyScalar(1 / len); const hit = world.raycast(toolHead.prev, _a, len + 0.02 * S);
+        if (hit && SOLID[hit.id] && hit.id !== UNLOADED) { const r = strike('right', hit.x, hit.y, hit.z, swingStrength(speed * 0.8, S), id, hit.point, _b.set(hit.nx || 0, hit.ny || 0, hit.nz || 0)); if (r && r.state !== 'none') { toolArm.ok = false; toolArm.t = time; } }
+      }
+    }
+    toolHead.prev.copy(toolHead.now); toolHead.has = true;
+  }
+
+  // ---- placing (grip). A station turns its front to the player.
+  function placeAt(x, y, z) {
+    const sel = inventory.selectedId(), id = placedId(sel, x, z, loco.head); if (!canPlace(world, x, y, z, id, loco.head, bodyFor(scale()))) return false;
+    const prev = world.getBlock(x, y, z);
+    if (!world.setBlock(x, y, z, id)) return false;
+    breaker.forget(x, y, z);
+    if (CROSS[prev] && BLOCKS[prev].drop != null) drops.spawn(BLOCKS[prev].drop, 1, _a.set(x + 0.5, y + 1.1, z + 0.5));
+    inventory.remove(inventory.selected, 1);
+    sound.play('place_' + (BLOCKS[id].sound || 'stone'), { pos: _e.set(x + 0.5, y + 0.5, z + 0.5), gain: 0.8 }); if (input.pulse) input.pulse('right', 0.55, 35);
+    return true;
+  }
+  const okAt = (id) => canPlace(world, ghost.x, ghost.y, ghost.z, placedId(id, ghost.x, ghost.z, loco.head), loco.head, bodyFor(scale()));
+  // Where the held block would go: the cell in front of the knuckles; the cell the fist is in (knuckles on a face); or
+  // else the face that a short ray from the right hand hits (pointing at a spot a little out of reach).
+  function findGhost(id) {
+    const S = scale(), tip = hand.right.tip;
+    handForward('right', _d); placeCell(tip, _d, ghost, S); ghost.how = 'hand'; ghost.ok = okAt(id);
+    if (!ghost.ok && !replaceable(world.getBlock(ghost.x, ghost.y, ghost.z))) { placeCell(tip, _c.set(0, 0, 0), ghost, S); ghost.ok = okAt(id); }
+    if (!ghost.ok) {
+      let dir = _d; if (!input.screen && aimRay(_c, _b)) dir = _b;
+      if (rayPlaceCell(world, tip, dir, REACH.placeRay * S, ghost)) { ghost.how = 'ray'; ghost.ok = okAt(id); }
+    }
+    return ghost.ok;
+  }
+  function vrPlacing(dt) {
+    const id = inventory.selectedId();
+    if (!isBlockItem(id)) { ghost.ok = false; fx.hideGhost(); placeBuf = 0; return; }
+    findGhost(id);
+    if (ghost.ok) fx.showGhost(ghost.x, ghost.y, ghost.z); else fx.hideGhost();
+    if (btn.right.gripDown) placeBuf = REACH.placeBuffer; // a press just before the hand gets there still counts
+    if (placeBuf > 0) { if (ghost.ok && placeAt(ghost.x, ghost.y, ghost.z)) placeBuf = 0; else placeBuf -= dt; }
+  }
+  // Laptop: the view ray picks the block; left mouse hits it (full-strength hits while held), right mouse places
+  // (or opens a station it points at).
+  function laptop(dt) {
+    fx.hideGhost(); if (!aimRay(_a, _b)) { fx.hideOutline(); return; }
+    const hit = world.raycast(_a, _b, STRIKE.reach * scale()); if (!hit) { fx.hideOutline(); laptopHitT = 0; return; }
+    fx.showOutline(hit.x, hit.y, hit.z);
+    const id = inventory.selectedId();
+    let px = hit.x + (hit.nx | 0), py = hit.y + (hit.ny | 0), pz = hit.z + (hit.nz | 0); if (CROSS[hit.id]) { px = hit.x; py = hit.y; pz = hit.z; }
+    const ok = isBlockItem(id) && canPlace(world, px, py, pz, placedId(id, px, pz, loco.head), loco.head, bodyFor(scale())); if (ok) fx.showGhost(px, py, pz);
+    if (btn.right.trig) { laptopHitT -= dt; if (btn.right.trigDown || laptopHitT <= 0) { laptopHitT = STRIKE.laptopRate; last.right = -9; strike('right', hit.x, hit.y, hit.z, 1, id, hit.point, _c.set(hit.nx || 0, hit.ny || 0, hit.nz || 0)); } } else laptopHitT = 0;
+    if (btn.right.gripDown) { if (stationKind(hit.id) && !shiftHeld) openStation({ x: hit.x, y: hit.y, z: hit.z, id: hit.id }); else if (ok) placeAt(px, py, pz); }
+  }
+
+  // ---- panels: the inventory button opens the station a hand is on, else the one looked at, else the pack
+  function touchingStation(side) {
+    const S = scale();
+    try {
+      if (hands && typeof hands.touching === 'function') {
+        const t = hands.touching(side);
+        if (t && Number.isFinite(t.x)) { const id = world.getBlock(t.x, t.y, t.z); if (stationKind(id)) return { x: t.x, y: t.y, z: t.z, id }; }
+      }
+    } catch { /* fall back to the tip test */ }
+    const r = REACH.touch * S;
+    if (stationNear(world, hand[side].tip, r, found)) return { ...found };
+    const L = loco[side]; if (L && L.last && stationNear(world, L.last, r + 0.05 * S, found)) return { ...found };
+    return null;
+  }
+  function findStation(side) {
+    if (!input.screen) for (const s of side === 'left' ? ['left', 'right'] : ['right', 'left']) { const t = touchingStation(s); if (t) return t; }
+    if (input.screen ? aimRay(_a, _b) : headRay(_a, _b)) { const t = stationLookedAt(world, _a, _b, REACH.station * scale()); if (t) return t; }
+    return null;
+  }
+  function openStation(t) {
+    const kind = stationKind(t.id); if (!kind) return false;
+    let state = null;
+    if (kind !== 'bench') {
+      if (!stations || typeof stations.at !== 'function') { hud.showName(BLOCKS[t.id].name + ' is still loading'); return false; }
+      state = stations.at(t.x, t.y, t.z); if (!state) return false;
+    }
+    if (panels.isOpen) dropStacks(panels.close());
+    panels.open(kind, { station: state, at: { x: t.x, y: t.y, z: t.z } });
+    fx.hideGhost(); placeBuf = 0; return true;
+  }
+  function inventoryButton(side = 'right') {
+    if (panels.isOpen) { dropStacks(panels.close()); return null; }
+    const t = findStation(side);
+    if (t && openStation(t)) return panels.kind;
+    panels.open('player'); fx.hideGhost(); placeBuf = 0; return 'player';
+  }
+  function panelFrame() {
+    const m = panels.model;
+    if (m && m.at) { // the station went (broken, replaced): close; a furnace that lit keeps its panel
+      const id = world.getBlock(m.at.x, m.at.y, m.at.z);
+      if (id !== UNLOADED && stationKind(id) !== m.kind) { dropStacks(panels.close()); return; }
+      if (stations && m.kind !== 'bench' && typeof stations.at === 'function') { const st = stations.at(m.at.x, m.at.y, m.at.z); if (st && st !== m.station) { m.station = st; panels.markDirty(); } }
+    }
+    panels.shift = shiftHeld;
+    const screen = !!input.screen, pokes = screen ? [] : [{ side: 'right', tip: hand.right.tip, alt: btn.right.grip }, { side: 'left', tip: hand.left.tip, alt: btn.left.grip }];
+    const have = aimRay(_a, _b);
+    panels.point({ pokes, ray: have ? { o: _a, d: _b, click: btn.right.trigDown, alt: btn.right.gripDown, shift: shiftHeld } : null });
+    fx.hideGhost(); fx.hideOutline();
+  }
+
+  // ---- water: one soft sound per hand at a time (entry splash, then strokes while it sweeps through)
+  function waterSound(side, kind, speed, pos) {
+    const h = hand[side], W = WATER_SOUND, S = scale();
+    if (time - h.waterT < (kind === 'splash' ? W.splashGap : W.strokeGap) || time - waterAny < W.anyGap) return false;
+    let gain = kind === 'splash' ? Math.min(W.splashMax, 0.06 + speed / (S * 14)) : Math.min(W.strokeMax, speed / (S * 16));
+    if (loco.headInWater) gain *= W.under;
+    if (gain < 0.02) return false;
+    sound.play(kind, { pos, gain }); h.waterT = time; waterAny = time; return true;
+  }
+  function water(dt) {
+    const S = scale();
+    for (const side of SIDES) {
+      const h = hand[side], p = h.tip, wet = LIQUID[world.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] === 1;
+      if (wet && !h.wet) { h.wetT = 0; if (h.speed > WATER_SOUND.entrySpeed * S) waterSound(side, 'splash', h.speed, p); }
+      if (wet) h.wetT += dt;
+      if (wet && h.wet && h.wetT > WATER_SOUND.wetFor && h.speed > WATER_SOUND.strokeSpeed * S) waterSound(side, 'stroke', h.speed, p);
+      h.wet = wet;
+    }
+  }
+
+  function hotbar() {
+    let d = 0;
+    if (!panels.isOpen) { d += btn.left.flickDir || 0; if (btn.right.aDown) d += 1; }
+    const set = typeof input.hotbarSet === 'number' ? input.hotbarSet : ownSet; ownSet = -1;
+    const wheel = typeof input.hotbarDelta === 'number' ? input.hotbarDelta : ownDelta; ownDelta = 0;
+    d += wheel;
+    let changed = false;
+    if (set >= 0 && set < HOTBAR) changed = inventory.setSelected(set) || changed;
+    if (d) changed = inventory.cycle(d > 0 ? 1 : -1) || changed;
+    if (changed) selectionChanged();
+  }
+  function dropStack(s) { if (!s) return; _a.set(0, 0, -0.4 * scale()).applyQuaternion(loco.headRotation).add(loco.head); drops.spawn(s.id, s.count, _a, _b.set(0, 1, 0), 1.5); }
+  function dropStacks(list) { if (Array.isArray(list)) for (const s of list) dropStack(s); else dropStack(list); }
+
+  function update(dt) {
+    if (!(dt > 0)) return; time += dt; if (!loaded) load();
+    readButtons(); trackHands(dt);
+    const screen = !!input.screen, S = scale();
+    if (typeof (input.right || {}).bDown === 'boolean') tabPressed = false; // the input maps Tab to B itself
+    if (btn.right.bDown || tabPressed) inventoryButton('right'); else if (btn.left.bDown) inventoryButton('left');
+    tabPressed = false;
+    hotbar();
+    if (panels.isOpen) panelFrame();
+    else {
+      touchPlants();
+      if (screen) laptop(dt); else { fx.hideOutline(); toolSweep(dt); vrPlacing(dt); }
+    }
+    water(dt);
+    if (ownStations && stations && stations.update) { try { stations.update(dt); } catch (e) { console.warn('stations.update', e); } }
+    breaker.update(dt);
+    const L = breaker.latest; cracks.length = 0; for (let i = 0; i < L.length && cracks.length < 2; i++) { const e = L[i]; if (e.damage > 0) { cracks.push(crackBuf[cracks.length]); const c = cracks[cracks.length - 1]; c.x = e.x; c.y = e.y; c.z = e.z; c.stage = breaker.stage(e); } }
+    fx.showCracks(cracks); fx.update(dt);
+    // magnet: head and both hands pull drops in; a closed grip reaches further (grab)
+    targets[0].r = REACH.magnet * S; targets[1].r = (btn.left.grip ? REACH.grab : REACH.magnet) * S; targets[2].r = (btn.right.grip && !isBlockItem(inventory.selectedId()) ? REACH.grab : REACH.magnet) * S;
+    drops.scale = S; drops.fullNear = false; drops.update(dt, targets);
+    fullT -= dt; if (drops.fullNear && fullT <= 0) { fullT = 6; hud.showName('Pack is full'); }
+    syncHeld(dt);
+    try { if (hands && hands.hold) hands.hold('right', heldId > 0 ? 0.85 : 0); } catch { /* optional */ }
+    if (fallbackAnchor) { // no hands module: carry the held item at the collided right hand, +Z out of the fist
+      const R = loco.right; if (R && R.last) fallbackAnchor.position.copy(R.last); if (R && R.rotation) fallbackAnchor.quaternion.copy(R.rotation).multiply(TURN);
+    }
+    hud.crosshairHidden = panels.isOpen; hud.update(dt, screen);
+    const left = panels.update(dt, screen); if (left) dropStacks(left);
+    ambience.update(dt);
+    saveT += dt; if (saveT > 10) { saveT = 0; save(); }
+  }
+  const cracks = [], crackBuf = [{ x: 0, y: 0, z: 0, stage: 0 }, { x: 0, y: 0, z: 0, stage: 0 }];
+
+  function onTouch(side, speed, surface, point, normal) {
+    if (!point) return;
+    const fam = surface && surface.type ? surface.type : 'stone', S = scale();
+    if (fam === 'water') { if (speed > WATER_SOUND.entrySpeed * S) waterSound(side, 'splash', speed, point); return; } // the hand went into water
+    sound.play('slap_' + fam, { pos: point, gain: Math.max(0.12, Math.min(1, speed / (3.2 * S))) });
+    if (panels.isOpen || input.screen || !btn[side] || !btn[side].trig || !(speed >= STRIKE.minSpeed * S)) return;
+    if (!touchedBlock(world, point, normal, surface && typeof surface.id === 'number' ? surface.id : null, cell, S)) return;
+    strike(side, cell.x, cell.y, cell.z, swingStrength(speed, S), side === 'right' ? inventory.selectedId() : 0, point, normal);
+  }
+
+  function invJSON() { const m = panels.model; return inventory.toJSON(m ? m.gridStacks() : null); }
+  function save() {
+    if (!loaded) return false;
+    const h = loco.head; if (!(h && Number.isFinite(h.x + h.y + h.z))) return false;
+    return savePlayer(store, saveName(), { head: [h.x, h.y, h.z], yaw: yawOf(loco.headRotation, _c), inv: invJSON(), selected: inventory.selected });
+  }
+  function load() {
+    loaded = true; const p = loadPlayer(store, saveName()); if (!p) return null;
+    if (p.inv) inventory.fromJSON(p.inv); if (Number.isInteger(p.selected)) inventory.setSelected(p.selected);
+    if (inventory.cursor) { const left = inventory.returnCursor(); if (left) inventory.cursor = left; }
+    if (Array.isArray(p.head) && p.head.length === 3 && p.head.every(Number.isFinite)) return { head: new THREE.Vector3(p.head[0], p.head[1], p.head[2]), yaw: num(p.yaw) };
+    return null;
+  }
+
+  return {
+    onTouch, update, save, load, inventory, drops, hud, panels, breaker, fx, ambience, ready,
+    get stations() { return stations; }, get recipes() { return recipes; },
+    give(id, n = 1) { return inventory.add(id, n); }, // for tests and the debug console (window.__dig.gameplay.give)
+    strike, placeAt, inventoryButton, openStation, findStation,
+    canPlace: (x, y, z, id) => canPlace(world, x, y, z, placedId(id ?? inventory.selectedId(), x, z, loco.head), loco.head, bodyFor(scale())),
+    closePanel() { if (panels.isOpen) dropStacks(panels.close()); },
+    get panelOpen() { return panels.isOpen; },
+    get ghost() { return ghost; },
+  };
+}
