@@ -185,6 +185,57 @@ const PAINT = {
   },
   basalt: (t) => { const P = pal('#34373d', '#3e4248', '#494d54', '#53575e', '#5e626a'); const n = t.noise(4); const seams = [0, 4 + Math.floor(t.r() * 2), 9 + Math.floor(t.r() * 2), 13]; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = seams.includes(x), r = seams.includes(x - 1); t.set(x, y, s ? hex('#26282d') : P[Math.max(0, Math.min(4, Math.round(1.5 + (n[y * S + x] - 0.5) * 2 + (r ? 1.4 : 0) + (t.r() - 0.5) * 0.7)))]); } for (let i = 0; i < 4; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); t.stroke(x, y, 2, 1, 0, hex('#26282d')); } },
   basalt_top: (t) => { const vo = t.voronoi(5), P = pal('#3e4248', '#494d54', '#53575e', '#5e626a'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const c = vo.at(x, y); t.set(x, y, c.d2 - c.d1 < 1 ? hex('#25272c') : P[Math.max(0, Math.min(3, Math.floor(c.v * 3 + (-(c.ox + c.oy) / 8) + 0.5)))]); } },
+  // ---- update 5: the bed (our own design: a wooden frame, a patchwork quilt and a plump pillow)
+  bed_top: (t) => {
+    const Q = [hex('#b8503a'), hex('#d9a441'), hex('#5f8f3a'), hex('#4f79a8')], n = t.noise(6);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = Q[((x >> 2) + (y >> 2) * 3) & 3], k = 0.9 + n[y * S + x] * 0.16; t.set(x, y, q.map((v) => v * k)); if ((x & 3) === 0 || (y & 3) === 0) t.set(x, y, q.map((v) => v * 0.72)); }
+    for (let y = 1; y <= 4; y++) for (let x = 2; x <= 13; x++) { const e = y === 1 || y === 4 || x === 2 || x === 13; t.set(x, y, e ? hex('#d8cdb6') : hex('#f4efe2').map((v) => v * (0.94 + t.r() * 0.06))); }
+    for (let i = 0; i < S; i++) { t.set(i, 0, hex('#8a5a32')); t.set(i, 15, hex('#6a4424')); t.set(0, i, hex('#8a5a32')); t.set(15, i, hex('#6a4424')); }
+  },
+  bed_side: (t) => {
+    const W = pal('#a9783f', '#b5834c', '#9e6f3a'), n = t.noise(8);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) t.set(x, y, W[(x >> 2) % 3].map((v) => v * (0.92 + n[y * S + x] * 0.14)));
+    for (let x = 0; x < S; x++) for (let y = 0; y <= 5; y++) { const q = [hex('#b8503a'), hex('#d9a441'), hex('#5f8f3a'), hex('#4f79a8')][(x >> 2) & 3]; t.set(x, y, q.map((v) => v * (y === 5 ? 0.6 : 0.95 - y * 0.03))); }
+    for (let x = 0; x < S; x++) { t.set(x, 6, hex('#5a3a1e')); t.set(x, 11, hex('#5a3a1e')); }
+    for (const x of [0, 1, 14, 15]) for (let y = 6; y < S; y++) t.set(x, y, hex('#6a4424'));
+    for (let y = 12; y < S; y++) for (let x = 2; x < 14; x++) t.set(x, y, hex('#2b1b10'));
+  },
+  // ---- update 6: wool, farmland, crops, torches (our own art)
+  // Wool: soft cream fleece in tight curls (little rings with a lit top-left and a shaded bottom-right), no grid lines.
+  wool: (t) => {
+    const P = pal('#c9c1b1', '#dad3c5', '#e7e1d5', '#f2eee5', '#fcfaf5'); painted(t, P, [0.3, 0.4, 0.3], 0.1);
+    for (let i = 0; i < 30; i++) {
+      const cx = Math.floor(t.r() * S), cy = Math.floor(t.r() * S);
+      for (const [dx, dy, c] of [[-1, 0, 4], [0, -1, 4], [1, 0, 1], [0, 1, 1], [-1, -1, 3], [1, 1, 0]]) t.set(cx + dx, cy + dy, P[c]);
+      t.set(cx, cy, P[2]);
+    }
+    for (let i = 0; i < 10; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#c9c2b3'));
+  },
+  // Farmland: dark tilled soil in ridges and furrows running across the tile.
+  farmland: (t) => farmland(t, false),
+  farmland_wet: (t) => farmland(t, true),
+  wheat_0: (t) => wheat(t, 0), wheat_1: (t) => wheat(t, 1), wheat_2: (t) => wheat(t, 2), wheat_3: (t) => wheat(t, 3),
+  wheat_4: (t) => wheat(t, 4), wheat_5: (t) => wheat(t, 5), wheat_6: (t) => wheat(t, 6), wheat_7: (t) => wheat(t, 7),
+  carrots_0: (t) => carrots(t, 0), carrots_1: (t) => carrots(t, 1), carrots_2: (t) => carrots(t, 2), carrots_3: (t) => carrots(t, 3),
+  // Torch, as an item card: a birch-pale stick with a cloth wrap and a teardrop flame.
+  torch: (t) => {
+    plant(t);
+    for (let y = 6; y < S; y++) { t.set(7, y, hex('#b88a55')); t.set(8, y, hex('#7d5530')); }
+    for (const y of [6, 7]) { t.set(7, y, hex('#5a3a22')); t.set(8, y, hex('#3e2716')); }
+    flame(t, 7.5, 5.5, 3.2, 5);
+  },
+  torch_stick: (t) => { // the post's sides, squeezed to 2/16 wide: light left half, shaded right half, a dark cloth wrap on top
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const wrap = y < 4, c = wrap ? (x < 8 ? hex('#5a3a22') : hex('#3e2716')) : (x < 8 ? hex('#b88a55') : hex('#8a5f36'));
+      t.set(x, y, c); if (!wrap && t.r() < 0.12) t.shade(x, y, 0.9);
+    }
+  },
+  torch_flame: (t) => { // the glowing ember end of the post
+    const F = pal('#c4451f', '#e0672b', '#f08a3c', '#f7b24a', '#ffd873', '#fff1b0');
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) t.set(x, y, F[Math.max(0, Math.min(5, Math.floor(5.6 - y / 3 + (t.r() - 0.5))))]);
+  },
+  torch_top: (t) => { const F = pal('#f7b24a', '#ffd873', '#fff1b0'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const r = Math.hypot(x - 7.5, y - 7.5); t.set(x, y, F[r < 3 ? 2 : r < 6 ? 1 : 0]); } },
+  torch_fire: (t) => { plant(t); flame(t, 7.5, 9, 5.5, 8.5); },
   // ---- update 2 stations (our own designs: a carpenter's bench, a banded strongbox, a brick kiln)
   bench_top: (t) => {
     const W = pal('#c99a5f', '#bd8d54', '#b1824a', '#d4a66c'), n = t.noise(8);
@@ -296,6 +347,57 @@ function kilnFront(t, lit) {
   for (let x = 3; x <= 12; x++) { t.set(x, 14, hex('#b8aea1')); t.set(x, 15, hex('#6a625c')); } // sill
   for (let x = 6; x <= 9; x++) t.set(x, 2, lit ? hex('#e0672b') : hex('#1d1a16')); // draught slot
   for (let x = 5; x <= 10; x++) t.set(x, 1, hex('#a39a8e'));
+}
+
+// ---- update 6 helpers
+function farmland(t, wet) {
+  const P = wet ? pal('#2c1a0e', '#35200f', '#3f2714', '#4a2f19', '#563820') : pal('#4a2e18', '#573720', '#644127', '#724b2e', '#7f5535');
+  const n = t.noise(8);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const row = y % 4, ridge = row === 0 ? 3 : row === 1 ? 2 : row === 2 ? 1 : 0; // lit ridge top, then the furrow
+    const v = ridge + (n[y * S + x] - 0.5) * 1.6 + (t.r() - 0.5) * 0.6;
+    t.set(x, y, P[Math.max(0, Math.min(4, Math.round(v)))]);
+  }
+  for (let i = 0; i < 7; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * 4) * 4 + 3, wet ? hex('#1c1008') : hex('#3a2312'));
+  for (let i = 0; i < 4; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), wet ? hex('#6a5a4c') : hex('#9a8672')); // pebbles
+  if (wet) for (let i = 0; i < 5; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * 4) * 4, hex('#6d5640')); // a wet glint on ridges
+}
+// Wheat by stage 0..7: stalks grow taller, turn from green to gold, and get braided heads at the top.
+function wheat(t, s) {
+  plant(t);
+  const G = pal('#3f7a2a', '#4f8d30', '#62a238'), Y = pal('#8f8a2e', '#b5a33a', '#d1b44a'), Au = pal('#a9822e', '#cfa544', '#e8c862', '#f6dd8a');
+  const h = 2 + Math.round(s * 1.75), ripe = s >= 7, turning = s >= 5;
+  const cols = [1, 3, 5, 7, 9, 11, 13, 14];
+  cols.forEach((x, k) => {
+    const hh = Math.max(1, Math.min(15, h - (k % 3) + (k === 3 ? 1 : 0))), lean = ((k * 5) % 3) - 1;
+    for (let j = 0; j < hh; j++) {
+      const y = 15 - j, xx = x + (j > hh * 0.6 ? lean : 0), P = ripe ? Au : turning ? Y : G;
+      t.set(xx, y, P[Math.min(P.length - 1, Math.floor((j / hh) * P.length))]);
+    }
+    if (s >= 4) { // heads: a short braided ear on top of each stalk
+      const top = 16 - hh, xx = x + lean, P = ripe ? Au : Y;
+      for (let j = 0; j < (ripe ? 4 : 3); j++) { t.set(xx, top + j, P[ripe ? 3 - (j & 1) : 2 - (j & 1)]); if (j & 1) t.set(xx + 1, top + j, P[1]); }
+    }
+  });
+}
+// Carrots by stage 0..3: bushier feathery tops; at the last stage the orange shoulders peek out of the soil.
+function carrots(t, s) {
+  plant(t);
+  const G = pal('#2f6a24', '#3d7f2c', '#4f9535', '#66aa40');
+  const h = [3, 6, 8, 10][s], n = [3, 4, 4, 4][s];
+  for (let k = 0; k < n; k++) {
+    const x = 2 + Math.round((k + 0.5) * 12 / n), lean = (k % 2 ? 1 : -1) * (0.3 + 0.2 * k);
+    for (let j = 0; j < h; j++) { const y = 15 - j - (s === 3 ? 2 : 0), xx = Math.round(x + lean * j * j / (h * 2)); t.set(xx, y, G[Math.min(3, Math.floor(j / h * 4))]); if (j > h * 0.4 && j % 2 === 0) { t.set(xx - 1, y, G[2]); t.set(xx + 1, y - 1, G[3]); } }
+    if (s === 3) { for (const [dx, dy, c] of [[-1, 0, '#e0742a'], [0, 0, '#f08a3c'], [1, 0, '#c45c1f'], [0, 1, '#d8681f'], [-1, 1, '#f29a52']]) t.set(x + dx, 14 + dy, hex(c)); }
+  }
+}
+// A teardrop flame (alpha outside): white-hot core, yellow, orange rim.
+function flame(t, cx, cy, rw, rh) {
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = (x + 0.5 - cx) / rw, dy = (y + 0.5 - cy) / rh, top = dy < 0 ? dy * (0.75 + 0.6 * Math.abs(dx)) : dy, r = Math.hypot(dx * (dy < 0 ? 1 + (-dy) * 1.2 : 1), top);
+    if (r > 1) continue;
+    t.set(x, y, r < 0.35 ? hex('#fff6d0') : r < 0.62 ? hex('#ffd873') : r < 0.85 ? hex('#f7a13a') : hex('#e0672b'));
+  }
 }
 
 export function paintTile(name) {

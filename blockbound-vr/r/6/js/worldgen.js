@@ -5,6 +5,8 @@
 import { B } from './blocks.js';
 
 export const CS = 16, CH = 128, CV = CS * CS * CH, SEA = 40;
+// wild carrot patches: one square in CARROT_CHANCE of the CARROT_CELL-block squares has one (if it lands on grass)
+export const CARROT_CELL = 40, CARROT_CHANCE = 0.2;
 export const BIOMES = ['ocean', 'beach', 'plains', 'forest', 'desert', 'snow', 'mountains'];
 const OCEAN = 0, BEACH = 1, PLAINS = 2, FOREST = 3, DESERT = 4, SNOW = 5, MOUNTAINS = 6;
 
@@ -232,7 +234,8 @@ export function createGenerator(seed) {
       const r = (h32(seed, x, z, 91) & 0xffff) / 65536;
       if (topId === B.GRASS) {
         const patch = nFlower.n2(x / 15, z / 15);
-        if (patch > 0.45 && r < 0.28) vox[above] = nFlower.n2(x / 40 + 7, z / 40) > 0 ? B.BLOOM_RED : B.BLOOM_GOLD;
+        if ((c.b === PLAINS || c.b === FOREST) && wildCarrot(x, z)) vox[above] = B.CARROTS_3;
+        else if (patch > 0.45 && r < 0.28) vox[above] = nFlower.n2(x / 40 + 7, z / 40) > 0 ? B.BLOOM_RED : B.BLOOM_GOLD;
         else if (r < (c.b === PLAINS ? 0.3 : c.b === FOREST ? 0.2 : 0.09)) vox[above] = B.TALL_GRASS;
         else if (r > 0.995) vox[above] = r > 0.9975 ? B.BLOOM_RED : B.BLOOM_GOLD;
       } else if (topId === B.SAND && c.b === DESERT && r < 0.012) vox[above] = B.DEAD_BUSH;
@@ -241,6 +244,15 @@ export function createGenerator(seed) {
     return { vox, tint };
   }
 
+  // Wild carrots (update 6): a few small patches of ripe carrots on plains and forest grass, so a carrot farm can start.
+  // The world is cut into CARROT_CELL x CARROT_CELL squares; a few of them hold one patch (radius ~2.5) well inside them.
+  function wildCarrot(x, z) {
+    const gx = Math.floor(x / CARROT_CELL), gz = Math.floor(z / CARROT_CELL), h = h32(seed, gx, gz, 0xca77);
+    if ((h & 1023) >= CARROT_CHANCE * 1024) return false;
+    const m = CARROT_CELL - 8, px = gx * CARROT_CELL + 4 + ((h >>> 10) % m), pz = gz * CARROT_CELL + 4 + ((h >>> 20) % m), dx = x - px, dz = z - pz;
+    if (dx * dx + dz * dz > 6.5) return false;
+    return (h32(seed, x, z, 0xca78) & 255) < 150;
+  }
   function buildTree(t, put) {
     const { x, z, h, th, r } = t, base = h + 1;
     if (t.kind === 3) { for (let y = 0; y < th; y++) put(x, base + y, z, B.CACTUS, false); return; }

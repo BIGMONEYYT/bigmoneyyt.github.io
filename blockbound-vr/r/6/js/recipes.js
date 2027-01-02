@@ -9,29 +9,44 @@
 //       One of each used input is consumed. With a grid of stacks the counts are taken off in place (cells that reach 0
 //       become null); with a grid of ids nothing is changed and `consume` says which cells lose one item each.
 //   SMELT { inputId: outputId }, FUEL { id: seconds }, smeltResult(id) -> id | 0, isFuel(id), fuelSeconds(id), COOK_SECONDS
-//   RECIPES: the list (for a recipe book later).
+//   RECIPES: the list (for a recipe book later). ITEM: item ids by name (items.js numbering).
+// Update 6: exactly the standard recipes, smelting and fuel (the player asked for them to be the same); nothing else.
 import { BLOCKS, B } from './blocks.js';
 
 // Non-block items (items.js owns their looks and names; numbering mirrored here so this file stays free of three).
-export const ITEM = { STICK: 272, COAL: 273, CHARCOAL: 274, IRON_INGOT: 275, GOLD_INGOT: 276, GLINT_GEM: 277 };
+export const ITEM = {
+  STICK: 272, COAL: 273, CHARCOAL: 274, IRON_INGOT: 275, GOLD_INGOT: 276, GLINT_GEM: 277, BONE: 278, ARROW: 279, ROTTEN_FLESH: 280,
+  // update 6 (items.js, helper C)
+  STRING: 281, FEATHER: 282, LEATHER: 283, FLINT: 284, EGG: 285, SEEDS: 286, WHEAT: 287, CARROT: 288, BREAD: 289,
+  RAW_BEEF: 290, STEAK: 291, RAW_PORK: 292, COOKED_PORK: 293, RAW_CHICKEN: 294, COOKED_CHICKEN: 295, RAW_MUTTON: 296,
+  COOKED_MUTTON: 297, RAW_RABBIT: 298, COOKED_RABBIT: 299, RABBIT_HIDE: 300, BUCKET: 301, MILK_BUCKET: 302, SHEARS: 303,
+  BOW: 304, BOWL: 305, WOOD_HOE: 306, STONE_HOE: 307, IRON_HOE: 308, GLINT_HOE: 309,
+};
 const TOOL_KINDS = ['pick', 'axe', 'shovel', 'blade'], TIERS = ['wood', 'stone', 'iron', 'glint'];
-export const toolId = (kind, tier) => 256 + TOOL_KINDS.indexOf(kind) * 4 + TIERS.indexOf(tier); // = items.js I.<TIER>_<KIND>
+// pick/axe/shovel/blade (sword) = items.js I.<TIER>_<KIND>; 'hoe' = 306..309
+export const toolId = (kind, tier) => (kind === 'hoe' ? ITEM.WOOD_HOE + TIERS.indexOf(tier) : 256 + TOOL_KINDS.indexOf(kind) * 4 + TIERS.indexOf(tier));
 
 const base = (id) => { const b = BLOCKS[id]; return b && b.base !== undefined ? b.base : id; };
 const cellId = (c) => (typeof c === 'number' ? c : c && c.count > 0 ? c.id | 0 : 0);
 
-// Ingredient groups (any member fits; members may be mixed in one recipe).
+// Ingredient groups (any member fits; members may be mixed in one recipe, like the standard item tags).
 const G = {
   log: [B.OAK_LOG, B.PINE_LOG],
   planks: [B.PLANKS],
   stick: [ITEM.STICK],
   sand: [B.SAND],
-  furnaceStone: [B.COBBLE, B.MOSSY_COBBLE, B.BASALT],
-  stoneTool: [B.COBBLE, B.BASALT],
+  cobble: [B.COBBLE, B.BASALT], // cobblestone and its deep cousin (like cobbled deepslate); mossy cobble is not one
   iron: [ITEM.IRON_INGOT],
   glint: [ITEM.GLINT_GEM],
+  coal: [ITEM.COAL, ITEM.CHARCOAL],
+  wool: [B.WOOL],
+  string: [ITEM.STRING],
+  flint: [ITEM.FLINT],
+  feather: [ITEM.FEATHER],
+  wheat: [ITEM.WHEAT],
 };
 
+// The standard crafting recipes, exactly (shaped ones also match mirrored left/right, as in the standard game).
 export const RECIPES = [];
 // shaped: rows of equal length, '.' = must be empty, letters -> groups in `key`
 function shaped(name, rows, key, id, count = 1) { RECIPES.push({ name, shaped: true, rows, key, w: rows[0].length, h: rows.length, id, count }); }
@@ -40,16 +55,26 @@ function shapeless(name, items, id, count = 1) { RECIPES.push({ name, shaped: fa
 shapeless('planks', ['log'], B.PLANKS, 4);
 shaped('sticks', ['P', 'P'], { P: 'planks' }, ITEM.STICK, 4);
 shaped('crafting bench', ['PP', 'PP'], { P: 'planks' }, B.BENCH, 1);
-shaped('sandstone', ['SS', 'SS'], { S: 'sand' }, B.SANDSTONE, 1);
 shaped('chest', ['PPP', 'P.P', 'PPP'], { P: 'planks' }, B.CHEST, 1);
-shaped('furnace', ['CCC', 'C.C', 'CCC'], { C: 'furnaceStone' }, B.FURNACE, 1);
-for (const [tier, mat] of [['wood', 'planks'], ['stone', 'stoneTool'], ['iron', 'iron'], ['glint', 'glint']]) {
+shaped('furnace', ['CCC', 'C.C', 'CCC'], { C: 'cobble' }, B.FURNACE, 1);
+for (const [tier, mat] of [['wood', 'planks'], ['stone', 'cobble'], ['iron', 'iron'], ['glint', 'glint']]) {
   const key = { M: mat, S: 'stick' };
   shaped(tier + ' pick', ['MMM', '.S.', '.S.'], key, toolId('pick', tier));
   shaped(tier + ' axe', ['MM', 'MS', '.S'], key, toolId('axe', tier));
   shaped(tier + ' shovel', ['M', 'S', 'S'], key, toolId('shovel', tier));
-  shaped(tier + ' blade', ['M', 'M', 'S'], key, toolId('blade', tier));
+  shaped(tier + ' sword', ['M', 'M', 'S'], key, toolId('blade', tier));
+  shaped(tier + ' hoe', ['MM', '.S', '.S'], key, toolId('hoe', tier));
 }
+shaped('torch', ['C', 'S'], { C: 'coal', S: 'stick' }, B.TORCH, 4);
+shaped('bed', ['WWW', 'PPP'], { W: 'wool', P: 'planks' }, B.BED, 1);
+shaped('wool', ['SS', 'SS'], { S: 'string' }, B.WOOL, 1);
+shaped('bow', ['.SX', 'S.X', '.SX'], { S: 'stick', X: 'string' }, ITEM.BOW, 1);
+shaped('arrow', ['F', 'S', 'E'], { F: 'flint', S: 'stick', E: 'feather' }, ITEM.ARROW, 4);
+shaped('bucket', ['I.I', '.I.'], { I: 'iron' }, ITEM.BUCKET, 1);
+shaped('shears', ['.I', 'I.'], { I: 'iron' }, ITEM.SHEARS, 1);
+shaped('bowl', ['P.P', '.P.'], { P: 'planks' }, ITEM.BOWL, 4);
+shaped('bread', ['WWW'], { W: 'wheat' }, ITEM.BREAD, 1);
+shaped('sandstone', ['SS', 'SS'], { S: 'sand' }, B.SANDSTONE, 1);
 // group name -> Set of ids, resolved once
 for (const r of RECIPES) {
   if (r.shaped) { r.sets = {}; for (const k in r.key) r.sets[k] = new Set(G[r.key[k]]); }
@@ -98,15 +123,17 @@ export function craft(grid, w) {
 // ---------------------------------------------------------------- furnace
 export const COOK_SECONDS = 10;
 export const SMELT = {
-  [B.IRON_ORE]: ITEM.IRON_INGOT, [B.GOLD_ORE]: ITEM.GOLD_INGOT, [B.SAND]: B.GLASS, [B.COBBLE]: B.STONE,
+  [B.COBBLE]: B.STONE, [B.SAND]: B.GLASS, [B.IRON_ORE]: ITEM.IRON_INGOT, [B.GOLD_ORE]: ITEM.GOLD_INGOT,
   [B.OAK_LOG]: ITEM.CHARCOAL, [B.PINE_LOG]: ITEM.CHARCOAL,
-  // Clay: nothing yet (a brick item may come later).
+  [ITEM.RAW_BEEF]: ITEM.STEAK, [ITEM.RAW_PORK]: ITEM.COOKED_PORK, [ITEM.RAW_CHICKEN]: ITEM.COOKED_CHICKEN,
+  [ITEM.RAW_MUTTON]: ITEM.COOKED_MUTTON, [ITEM.RAW_RABBIT]: ITEM.COOKED_RABBIT,
 };
+// seconds of fire per item (standard values)
 export const FUEL = {
   [ITEM.COAL]: 80, [ITEM.CHARCOAL]: 80, [B.OAK_LOG]: 15, [B.PINE_LOG]: 15, [B.PLANKS]: 15, [B.BENCH]: 15, [B.CHEST]: 15,
-  [ITEM.STICK]: 5,
+  [ITEM.STICK]: 5, [ITEM.BOW]: 15, [B.WOOL]: 5, [ITEM.BOWL]: 5,
 };
-for (const k of TOOL_KINDS) FUEL[toolId(k, 'wood')] = 10;
+for (const k of [...TOOL_KINDS, 'hoe']) FUEL[toolId(k, 'wood')] = 10;
 
 export const smeltResult = (id) => SMELT[base(id | 0)] || 0;
 export const fuelSeconds = (id) => FUEL[base(id | 0)] || 0;

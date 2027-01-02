@@ -18,8 +18,17 @@
 // world.dispose() frees workers, meshes, materials, textures, the shadow map, sky objects and listeners, and closes the
 // store after a last save (returns that promise), so main can switch worlds in place many times.
 // timeOfDay: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight. A full day is 20 minutes (12.5 min day, 7.5 min night).
+// Update 6:
+//   world.blockLightAt(x, y, z) -> 0..14 block light (torches 14, lit furnaces 13, -1 per step through non-opaque cells;
+//       the same numbers the mesher draws). Placing or breaking a light re-meshes every chunk its light reaches at once.
+//   Crops grow on random ticks in loaded chunks: each crop moves up a stage on average every CROP_TUNE.wetSeconds (45 s) on wet
+//       farmland, CROP_TUNE.drySeconds (60 s) on dry, if it sees the sky (or a neighbour column does) or block light >= 9.
+//       Growth goes through setBlock, so friends see it; only one player grows them: world.setGrowAuthority(bool)
+//       (sync.js: the host, or offline). world.tickCrops(seconds) runs the ticks (update() calls it; tests call it).
+//   world.farmlandWet(x, y, z): water within 4 blocks sideways on its level or one above.
+//   world.raycast also hits torches (blocks.js PICK).
 import * as THREE from 'three';
-import { B, BLOCKS, AIR, UNLOADED, SOLID, CROSS, LIQUID, OPAQUE } from './blocks.js';
+import { B, BLOCKS, AIR, UNLOADED, SOLID, CROSS, LIQUID, OPAQUE, GLOW, CROP, PICK, supportOK, farmlandWet as wetAt } from './blocks.js';
 import { createGenerator, CS, CH, CV, SEA } from './worldgen.js';
 import { meshChunk } from './mesher.js';
 import { createTextures } from './textures.js';
@@ -31,6 +40,8 @@ const V3 = THREE.Vector3;
 const KEY = (cx, cz) => (cx + 4096) * 8192 + (cz + 4096);
 const DAY_SECONDS = 750, NIGHT_SECONDS = 450;
 const SHADOW_BOX = 40;
+export const CROP_TUNE = { wetSeconds: 45, drySeconds: 60, tick: 1, light: 9 };
+export const BLOCK_LIGHT_GAIN = 1.0;
 const LEAFY = (id) => id === B.OAK_LEAVES || id === B.PINE_LEAVES;
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 const tnum = (t) => (Number.isFinite(+t) ? +t : 0);
@@ -72,7 +83,7 @@ function createPool(seed, size = 2) {
       try {
         const m = job.msg; let d;
         if (m.type === 'gen') { if (!gen) gen = createGenerator(seed); const r = gen.generate(m.cx, m.cz); d = { id: job.id, vox: r.vox, tint: r.tint }; }
-        else d = { id: job.id, mesh: meshChunk(m.chunks, m.tint, m.cx, m.cz) };
+        else d = { id: job.id, mesh: meshChunk(m.chunks, m.tint, m.cx, m.cz, m.lit || null) };
         job.resolve(d);
       } catch (e) { job.reject(e); }
       inlineBusy = false; pump();
@@ -97,21 +108,25 @@ function createPool(seed, size = 2) {
 }
 
 // ---------------------------------------------------------------- terrain materials (Lambert + array texture)
+const blockGain = { value: BLOCK_LIGHT_GAIN };
 function terrainMaterial(tex, time, kind) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: kind === 'plants' ? THREE.DoubleSide : THREE.FrontSide, alphaTest: kind === 'opaque' ? 0 : 0.5 });
   m.name = 'terrain-' + kind;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.tTiles = { value: tex }; sh.uniforms.uTime = time;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aTile;\nvarying vec3 vTile;\nuniform float uTime;' + (kind === 'plants' ? '' : '\nvarying float vGlow;'))
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile.xyz;' + (kind === 'plants' ? '' : '\nvGlow = aTile.w / 255.0;'))
+      .replace('#include <common>', '#include <common>\nattribute vec4 aTile;\nattribute vec3 aBlk;\nvarying vec3 vTile;\nvarying vec3 vBlk;\nuniform float uTime;' + (kind === 'plants' ? '' : '\nvarying float vGlow;'))
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile.xyz;\nvBlk = aBlk * aBlk;' + (kind === 'plants' ? '' : '\nvGlow = aTile.w / 255.0;'))
       .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb *= vColor.rgb;')
       .replace('#include <begin_vertex>', kind === 'plants'
         ? '#include <begin_vertex>\n{ float sw = aTile.w / 255.0; vec4 wq = modelMatrix * vec4(position, 1.0); transformed.x += sw * 1.1 * sin(uTime * 1.7 + wq.x * 0.55 + wq.z * 0.3); transformed.z += sw * 0.8 * cos(uTime * 1.3 + wq.z * 0.5 - wq.x * 0.2); }'
         : '#include <begin_vertex>');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray tTiles;\nvarying vec3 vTile;')
-      .replace('#include <map_fragment>', 'diffuseColor *= texture(tTiles, vTile);');
+      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray tTiles;\nvarying vec3 vTile;\nvarying vec3 vBlk;\nuniform float uBlockGain;')
+      .replace('#include <map_fragment>', 'vec4 bbTex = texture(tTiles, vTile);\ndiffuseColor *= bbTex;')
+      // block light (torches, lit furnaces): whichever is brighter, the daylight-lit colour or the firelight
+      .replace('#include <opaque_fragment>', 'outgoingLight = max(outgoingLight, bbTex.rgb * vBlk * uBlockGain);\n#include <opaque_fragment>');
+    sh.uniforms.uBlockGain = blockGain;
     // glowing faces (lit furnace mouth, tile.w = 255): the warm texels shine on their own, even in a black cave
     if (kind !== 'plants') sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vGlow;')
@@ -136,7 +151,7 @@ function depthMaterial(tex) { // shadow caster for cut-out blocks and plants: ho
 }
 
 // ---------------------------------------------------------------- the world
-export async function createWorld({ scene, renderer = null, camera = null, seed = 1, saveName = 'world', settings = null, onProgress = null, store: storeIn = null, workers = 2, clock = () => Date.now() } = {}) {
+export async function createWorld({ scene, renderer = null, camera = null, seed = 1, saveName = 'world', settings = null, onProgress = null, store: storeIn = null, workers = 2, clock = () => Date.now(), rand = Math.random } = {}) {
   const prog = (p) => { try { onProgress && onProgress(p); } catch { /* ui only */ } };
   const setting = (k, d) => { try { const v = settings && settings.get(k); return v === undefined || v === null ? d : v; } catch { return d; } };
   seed = seed >>> 0 || 1;
@@ -196,8 +211,8 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(part.pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(part.nrm, 3, true));
-    if (kind === 'water') g.setAttribute('aLight', new THREE.BufferAttribute(part.light, 1, true));
-    else { g.setAttribute('aTile', new THREE.BufferAttribute(part.tile, 4)); g.setAttribute('color', new THREE.BufferAttribute(part.col, 3, true)); }
+    if (kind === 'water') { g.setAttribute('aLight', new THREE.BufferAttribute(part.light, 1, true)); g.setAttribute('aBlk', new THREE.BufferAttribute(part.blk, 1, true)); }
+    else { g.setAttribute('aTile', new THREE.BufferAttribute(part.tile, 4)); g.setAttribute('color', new THREE.BufferAttribute(part.col, 3, true)); g.setAttribute('aBlk', new THREE.BufferAttribute(part.blk, 3, true)); }
     g.setIndex(indexFor(part.quads)); g.setDrawRange(0, part.quads * 6);
     g.boundingBox = new THREE.Box3(new V3(0, minY * 16 - 2, 0), new V3(256, maxY * 16 + 2, 256));
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
@@ -223,13 +238,24 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     c.tris = r.tris; stats.triangles += r.tris; c.shownVer = ver; if (c.meshedOnce !== true) { c.meshedOnce = true; stats.meshed++; }
   }
 
-  function newChunk(cx, cz) { const c = { cx, cz, k: KEY(cx, cz), vox: null, tint: null, gen: 0, ver: 0, reqVer: -1, shownVer: -1, meshing: 0, meshes: [], tris: 0, meshedOnce: false, lazyAt: 0 }; chunks.set(c.k, c); return c; }
+  function newChunk(cx, cz) { const c = { cx, cz, k: KEY(cx, cz), vox: null, tint: null, gen: 0, ver: 0, reqVer: -1, shownVer: -1, meshing: 0, meshes: [], tris: 0, meshedOnce: false, lazyAt: 0, lights: null, crops: null }; chunks.set(c.k, c); return c; }
+  // light sources and crops of a chunk, by cell index (kept up to date by setBlock)
+  function indexChunk(c) {
+    const v = c.vox; let lights = null, crops = null;
+    for (let i = 0; i < v.length; i++) { const id = v[i]; if (id === 0) continue; if (GLOW[id]) (lights || (lights = new Set())).add(i); if (CROP[id]) (crops || (crops = new Set())).add(i); }
+    c.lights = lights; c.crops = crops;
+  }
+  function track(c, i, old, id) {
+    if (GLOW[old] && !GLOW[id] && c.lights) c.lights.delete(i); if (GLOW[id]) (c.lights || (c.lights = new Set())).add(i);
+    if (CROP[old] && !CROP[id] && c.crops) c.crops.delete(i); if (CROP[id]) (c.crops || (c.crops = new Set())).add(i);
+  }
   function requestGen(c) {
     c.gen = 1;
     pool.run({ type: 'gen', seed, cx: c.cx, cz: c.cz }).then((d) => {
       if (chunks.get(c.k) !== c) return;
       c.vox = d.vox; c.tint = d.tint; c.gen = 2; stats.chunks++;
       const ed = store.get(c.cx, c.cz); if (ed) for (const [i, id] of ed) c.vox[i] = id;
+      indexChunk(c);
       if (lastChunk === c) lastChunk = null;
     }).catch((e) => { console.error('BLOCKBOUND chunk generation failed', c.cx, c.cz, e); c.gen = 0; });
   }
@@ -239,8 +265,8 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
   }
   function requestMesh(c, priority) {
     const ver = c.ver; c.reqVer = ver; c.meshing++;
-    const list = []; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) list.push(chunks.get(KEY(c.cx + dx, c.cz + dz)).vox);
-    pool.run({ type: 'mesh', cx: c.cx, cz: c.cz, chunks: list, tint: c.tint }, { priority }).then((d) => {
+    const list = [], lit = []; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const n = chunks.get(KEY(c.cx + dx, c.cz + dz)); list.push(n.vox); lit.push(n.lights && n.lights.size ? 1 : 0); }
+    pool.run({ type: 'mesh', cx: c.cx, cz: c.cz, chunks: list, tint: c.tint, lit }, { priority }).then((d) => {
       c.meshing--;
       if (priority) applyMesh(c, d.mesh, ver); else results.push({ c, r: d.mesh, ver });
     }).catch((e) => { c.meshing--; console.error('BLOCKBOUND meshing failed', c.cx, c.cz, e); });
@@ -292,7 +318,7 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
       if (old === id) return false;
       t = stamp(Math.max(tOld, store.dataTime(cx, cz, i)));
     }
-    c.vox[i] = id; store.record(cx, cz, i, id, t);
+    c.vox[i] = id; store.record(cx, cz, i, id, t); track(c, i, old, id);
     // block data belongs to the block: a different block (other `base`) clears it. A furnace lighting up keeps it.
     // A remote edit keeps data that is newer than itself (the data arrived first).
     let cleared;
@@ -304,6 +330,21 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     const soon = !(remote && meta.bulk); // a merge brings many cells over several frames: re-mesh once they settle
     markDirty(cx, cz, !soon);
     if (e0) markDirty(cx + e0, cz, !soon); if (f0) markDirty(cx, cz + f0, !soon); if (e0 && f0) markDirty(cx + e0, cz + f0, !soon);
+    if (GLOW[old] !== GLOW[id]) { // a torch or a furnace fire: its light reaches 13 blocks, into the neighbours it reaches (now)
+      const R = Math.max(GLOW[old], GLOW[id]);
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if ((!dx && !dz) || ((!dx || dx === e0) && (!dz || dz === f0))) continue;
+        if ((dx < 0 && lx >= R) || (dx > 0 && 15 - lx >= R) || (dz < 0 && lz >= R) || (dz > 0 && 15 - lz >= R)) continue;
+        markDirty(cx + dx, cz + dz, !soon);
+      }
+    }
+    if (LIQUID[old] !== LIQUID[id]) { // farmland up to 4 blocks away turns wet or dry
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if ((!dx && !dz) || ((!dx || dx === e0) && (!dz || dz === f0))) continue;
+        if ((dx < 0 && lx > 3) || (dx > 0 && lx < 12) || (dz < 0 && lz > 3) || (dz > 0 && lz < 12)) continue;
+        markDirty(cx + dx, cz + dz, true);
+      }
+    }
     if (OPAQUE[old] !== OPAQUE[id] || LEAFY(old) !== LEAFY(id)) { // sky light can change up to 14 blocks away, into the other neighbours
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         if ((!dx && !dz) || ((!dx || dx === e0) && (!dz || dz === f0))) continue; // the chunk itself and the ones re-meshed now
@@ -478,6 +519,72 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     if (time.value > saveTodAt) { saveTodAt = time.value + 20; store.setMeta('tod', timeOfDay); }
     stream(head);
     lighting(dt, head);
+    tickCrops(dt);
+  }
+
+  // ---- block light (main thread: mobs, tests). Same flood as the mesher, run backwards from the cell.
+  const LR = 14, LD = 2 * LR + 1, LVIS = new Int32Array(LD * LD * LD), LQ = new Int32Array(LD * LD * LD); let lgen = 0;
+  function lightsNear(x, y, z) { // any light source within 13 steps (manhattan) of the cell?
+    for (let cz = (z - 13) >> 4; cz <= (z + 13) >> 4; cz++) for (let cx = (x - 13) >> 4; cx <= (x + 13) >> 4; cx++) {
+      const c = chunkAt(cx, cz); if (!c || !c.lights || !c.lights.size) continue;
+      for (const i of c.lights) { const sx = cx * CS + (i & 15), sz = cz * CS + ((i >> 4) & 15), sy = i >> 8; if (Math.abs(sx - x) + Math.abs(sy - y) + Math.abs(sz - z) < GLOW[c.vox[i]]) return true; }
+    }
+    return false;
+  }
+  function blockLightAt(x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (y < 0 || y >= CH) return 0;
+    const here = getBlock(x, y, z); if (here === UNLOADED) return 0;
+    if (GLOW[here]) return GLOW[here];
+    if (OPAQUE[here] || !lightsNear(x, y, z)) return 0;
+    // breadth-first from the cell through non-opaque cells; a light source s steps away gives GLOW - s
+    if (++lgen > 0x3fffffff) { lgen = 1; LVIS.fill(0); }
+    const idx = (dx, dy, dz) => (dx + LR) + (dy + LR) * LD + (dz + LR) * LD * LD;
+    let head = 0, tail = 0, best = 0; LQ[tail++] = idx(0, 0, 0); LVIS[idx(0, 0, 0)] = lgen;
+    let ringEnd = tail, dist = 0;
+    while (head < tail) {
+      if (head === ringEnd) { dist++; ringEnd = tail; if (14 - dist <= best) break; }
+      const q = LQ[head++], dx = (q % LD) - LR, dy = (((q / LD) | 0) % LD) - LR, dz = ((q / (LD * LD)) | 0) - LR;
+      for (let k = 0; k < 6; k++) {
+        const nx = dx + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = dy + (k === 2 ? 1 : k === 3 ? -1 : 0), nz = dz + (k === 4 ? 1 : k === 5 ? -1 : 0);
+        if (nx < -LR || nx > LR || ny < -LR || ny > LR || nz < -LR || nz > LR) continue;
+        const j = idx(nx, ny, nz); if (LVIS[j] === lgen) continue; LVIS[j] = lgen;
+        const wy = y + ny; if (wy < 0 || wy >= CH) continue;
+        const id = getBlock(x + nx, wy, z + nz); if (id === UNLOADED) continue;
+        if (GLOW[id]) { const l = GLOW[id] - (dist + 1); if (l > best) best = l; }
+        if (!OPAQUE[id]) LQ[tail++] = j;
+      }
+    }
+    return best;
+  }
+
+  // ---- crops: random ticks in loaded chunks (only with grow authority: offline, or the host of a code world)
+  let growAuthority = true, cropClock = 0;
+  const seesSky = (x, y, z) => { for (let yy = y + 1; yy < CH; yy++) { const id = getBlock(x, yy, z); if (OPAQUE[id] || id === UNLOADED) return false; } return true; };
+  function cropLit(x, y, z) {
+    if (seesSky(x, y, z) || seesSky(x + 1, y, z) || seesSky(x - 1, y, z) || seesSky(x, y, z + 1) || seesSky(x, y, z - 1)) return true;
+    return blockLightAt(x, y, z) >= CROP_TUNE.light;
+  }
+  function tickCrops(dt) {
+    if (!growAuthority || disposed) return 0;
+    cropClock += Math.max(0, dt || 0); let grown = 0;
+    const T = CROP_TUNE.tick, pWet = T / CROP_TUNE.wetSeconds, dryK = CROP_TUNE.wetSeconds / CROP_TUNE.drySeconds;
+    while (cropClock >= T) {
+      cropClock -= T;
+      for (const c of chunks.values()) {
+        if (!c.crops || !c.crops.size || !c.vox) continue;
+        for (const i of [...c.crops]) {
+          const id = c.vox[i], b = BLOCKS[id]; if (!b || !b.crop || b.crop.stage >= b.crop.last) continue;
+          if (rand() >= pWet) continue;
+          const x = c.cx * CS + (i & 15), z = c.cz * CS + ((i >> 4) & 15), y = i >> 8;
+          if (!supportOK(id, getBlock(x, y - 1, z))) continue; // wild plants on grass don't grow
+          if (!wetAt(getBlock, x, y - 1, z) && rand() >= dryK) continue;
+          if (!cropLit(x, y, z)) continue;
+          if (setBlock(x, y, z, id + 1)) grown++;
+        }
+      }
+    }
+    return grown;
   }
 
   // ---- queries
@@ -494,7 +601,7 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     for (let steps = 0; steps < 1024; steps++) {
       const id = getBlock(x, y, z);
       if (id === UNLOADED) return null;
-      if (id !== AIR && (SOLID[id] || CROSS[id] || (liquids && LIQUID[id]))) return { x, y, z, id, nx, ny, nz, point: new V3(ox + dx * t, oy + dy * t, oz + dz * t), distance: t };
+      if (id !== AIR && (PICK[id] || (liquids && LIQUID[id]))) return { x, y, z, id, nx, ny, nz, point: new V3(ox + dx * t, oy + dy * t, oz + dz * t), distance: t };
       if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; nx = -sx; ny = 0; nz = 0; }
       else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; nx = 0; ny = -sy; nz = 0; }
       else { z += sz; t = tmz; tmz += tdz; nx = 0; ny = 0; nz = -sz; }
@@ -540,6 +647,8 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     atlas: tx.atlas, blockMaterial, terrainMaterials: mats, textures: tx, sun, hemi, sky, root, gen, store, seed, SEA, dispose,
     get timeOfDay() { return timeOfDay; }, set timeOfDay(v) { timeOfDay = ((Number(v) % 1) + 1) % 1; },
     get chunkCount() { return chunks.size; },
+    blockLightAt, tickCrops, farmlandWet: (x, y, z) => wetAt(getBlock, Math.floor(x), Math.floor(y), Math.floor(z)),
+    setGrowAuthority(v) { growAuthority = !!v; }, get growAuthority() { return growAuthority; },
     get disposed() { return !!disposed; },
     setEditor(id) { editorFrac = editorFraction(id); }, get editorFraction() { return editorFrac; },
     pool: { get workers() { return pool.workers; }, get alive() { return pool.alive; }, pending: () => pool.pending() },

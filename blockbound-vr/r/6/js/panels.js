@@ -16,7 +16,7 @@ import { board, rr, paper, slot, INK, PAPER, MOSS, EMBER, SKY, GOLD, FONT } from
 export const PANEL = { w: 1024, s: 92, gap: 10, metres: 0.72, dist: 0.5, drop: 0.22 };
 export const PANEL_KINDS = {
   player: { title: 'PACK', top: 100, grid: 2 },
-  bench: { title: 'BENCH', top: 100, grid: 3 },
+  bench: { title: 'CRAFTING TABLE', top: 100, grid: 3 },
   chest: { title: 'CHEST', top: 100, grid: 0 },
   furnace: { title: 'FURNACE', top: 100, grid: 0 },
 };

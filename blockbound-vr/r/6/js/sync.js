@@ -25,7 +25,7 @@
 //         the host's updates for a cell it just changed until the host echoes that change back (or 3 s pass).
 //   'w:tod' { v } host's time of day every 15 s.   'w:host' {} sent by a player who just became host: guests start over
 //         with it (their digest), so a host leaving in the middle of a transfer still ends with everyone the same.
-// Only the host ticks furnaces: stations.setAuthority(isHost or offline).
+// Only the host ticks furnaces and grows crops: stations.setAuthority / world.setGrowAuthority (isHost or offline).
 
 const CS = 16;
 const KEY = (cx, cz) => cx + ',' + cz;
@@ -52,6 +52,7 @@ export function createSync({ world, stations = null, net, capBytes = 24000, now 
   const status = { state: 'offline', phase: 'offline', isHost: false, hostId: null, queued: 0, sentBytes: 0, receivedBytes: 0, lastFrameBytes: 0, maxFrameBytes: 0, chunksSent: 0, chunksReceived: 0, editsSent: 0, editsReceived: 0 };
 
   const online = () => state === 'online';
+  const grow = (v) => { if (typeof world.setGrowAuthority === 'function') world.setGrowAuthority(v); };
   const isHost = () => !!net.isHost;
   const meId = () => (net.me && net.me.id) || null;
   const hostId = () => (net.hostId !== undefined && net.hostId !== null ? net.hostId : hostLearned);
@@ -280,6 +281,7 @@ export function createSync({ world, stations = null, net, capBytes = 24000, now 
     if (s !== 'online') {
       session = null; hostSessions.clear(); out.length = 0; liveEdits.length = 0; liveDq.length = 0; liveData.clear(); pendingAck.clear(); hostLearned = null; wasHost = false;
       if (stations && stations.setAuthority) stations.setAuthority(true);
+      grow(true);
       return;
     }
     if (world.setEditor && meId()) world.setEditor(meId());
@@ -289,6 +291,7 @@ export function createSync({ world, stations = null, net, capBytes = 24000, now 
     if (!online()) return;
     const h = isHost();
     if (stations && stations.setAuthority) stations.setAuthority(h);
+    grow(h);
     if (h && (!wasHost || fresh)) { // this player is the host now: guests start over with us
       session = null; dropQueued((it) => it.bulk); pendingAck.clear(); hostLearned = meId();
       wasHost = true; send(undefined, 'w:host', {}, 20);
@@ -332,6 +335,7 @@ export function createSync({ world, stations = null, net, capBytes = 24000, now 
     for (const f of offs) { try { f(); } catch { /* net gone */ } } offs.length = 0;
     out.length = 0; hostSessions.clear(); liveData.clear(); pendingAck.clear(); session = null;
     if (stations && stations.setAuthority) stations.setAuthority(true);
+    grow(true);
   }
   return { update, dispose, status, get alive() { return alive; }, _digestAll: digestAll };
 }

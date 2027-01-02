@@ -1,8 +1,12 @@
 // BLOCKBOUND items: what every id in an inventory is, how big its stack gets, how tools change digging, and how each item
 // looks in the hand, on the ground and on the HUD. Block items share their block id (1..254); other items start at 256.
-// Tools (256..271) are made by crafting (recipes.js); materials (272..277) come from ores, furnaces and the bench.
+// Tools (256..271) are made by crafting (recipes.js); materials (272..277) come from ores, furnaces and the bench;
+// 278..280 (Bone, Arrow, Rotten Flesh) are what night monsters leave behind (update 5). Update 6: farm animal and farming
+// items 281..305 (string, feathers, leather, flint, eggs, seeds, wheat, carrots, bread, raw and cooked meats, rabbit hide,
+// buckets, shears, bow, bowl) and the hoes 306..309, all with our own 12 x 12 pixel art; food values follow the genre's
+// standard numbers (FOOD). Renames: Iron Ingot, Gold Ingot, Rotten Flesh, Sword (the tool kind key stays 'blade').
 import * as THREE from 'three';
-import { BLOCKS, CROSS, LIQUID } from './blocks.js';
+import { BLOCKS, CROSS, LIQUID, B } from './blocks.js';
 
 export const FIRST_ITEM = 256;
 
@@ -14,7 +18,9 @@ export const TIERS = [
   { key: 'glint', name: 'Glint', tier: 4, speed: 6.5, uses: 1500, m: '#3fc7c0', d: '#1d7a82', l: '#aef5e8' },
 ];
 export const TOOL_KINDS = ['pick', 'axe', 'shovel', 'blade'];
-const KIND_NAME = { pick: 'Pick', axe: 'Axe', shovel: 'Shovel', blade: 'Blade' };
+const KIND_NAME = { pick: 'Pick', axe: 'Axe', shovel: 'Shovel', blade: 'Sword', hoe: 'Hoe' };
+// Hoes (update 6) come after the other tools, at their own ids (the other tools keep 256..271).
+export const HOE_IDS = [306, 307, 308, 309];
 
 // Pixel art for tools, drawn with the handle in column 5 going down. h handle, k handle end, b twine binding,
 // m tier colour, d tier shade, l tier shine. The grip row is where the fist closes; head is the striking point.
@@ -79,6 +85,21 @@ export const TOOL_ART = {
     '.....h.....',
     '.....h.....',
     '.....k.....'] },
+  hoe: { grip: 11, head: [1, 0], rows: [
+    '.lmmmb.....',
+    'dmd..h.....',
+    'd....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....h.....',
+    '.....k.....'] },
 };
 const ART_COLOURS = { h: '#8a5a32', k: '#553620', b: '#e2cf9c' };
 export const VOXEL = 0.026; // metres per art pixel in the hand
@@ -93,6 +114,10 @@ export const I = {};
     ITEMS[id] = { id, key, name: t.name + ' ' + KIND_NAME[kind], kind: 'tool', tool: kind, tier: t.tier, speed: t.speed, uses: t.uses, max: 1, colours: t };
     id++;
   }
+  TIERS.forEach((t, k) => {
+    const hid = HOE_IDS[k], key = (t.key + '_HOE').toUpperCase(); I[key] = hid;
+    ITEMS[hid] = { id: hid, key, name: t.name + ' Hoe', kind: 'tool', tool: 'hoe', tier: t.tier, speed: 1, uses: t.uses, max: 1, colours: t };
+  });
 }
 
 // Materials (update 2): crafting parts and what ores and furnaces give. Pixel art is our own, 12 x 12, drawn as icons
@@ -163,24 +188,166 @@ export const MATERIAL_ART = {
     '....mddd....',
     '.....dd.....',
     '............'], colours: { a: '#dffcf5', l: '#aef5e8', b: '#3fc7c0', m: '#2aa39c', d: '#1d7a82' } },
+  // update 5: what night monsters leave behind (our own art)
+  bone: { rows: [
+    '............',
+    '............',
+    '.kk......kk.',
+    'kabk....kabk',
+    'kabbkkkkkbbk',
+    '.kaaaaaaabk.',
+    '.kbbbbbbbck.',
+    'kbbckkkkkcck',
+    'kbck....kcck',
+    '.kk......kk.',
+    '............',
+    '............'], colours: { a: '#fffaf0', b: '#e6dbbd', c: '#b3a27a', k: '#5e5038' } },
+  arrow: { rows: [
+    '........llhm',
+    '.........hhm',
+    '.........shm',
+    '........sd.m',
+    '.......sd...',
+    '......sd....',
+    '.....sd.....',
+    '.ff.sd......',
+    'ff.sd.......',
+    'f.sdgg......',
+    '.kdgg.......',
+    'k.g.........'], colours: { l: '#c9d3dc', h: '#6f7f8e', m: '#3e4a57', s: '#c79a5e', d: '#8a5f32', f: '#d2572b', g: '#9c3a1c', k: '#553620' } },
+  scrap: { rows: [
+    '............',
+    '....kkk.....',
+    '..kkpbbkkk..',
+    '.kpppbgbbbk.',
+    '.kpbbggbsbbk',
+    'kpbbsbbbbgbk',
+    'kbbgbbpbbbck',
+    '.kbbbbbsbcck',
+    '.kcbgbbbcck.',
+    '..kccbcckk..',
+    '...kk.kk....',
+    '............'], colours: { p: '#c0928a', b: '#93705f', g: '#7f8f47', s: '#4a3428', c: '#64493a', k: '#3a2a20' } },
 };
 export const MATERIALS = [
   { id: 272, key: 'STICK', name: 'Stick', art: 'stick' },
   { id: 273, key: 'COAL', name: 'Coal', art: 'coal' },
   { id: 274, key: 'CHARCOAL', name: 'Charcoal', art: 'charcoal' },
-  { id: 275, key: 'IRON_INGOT', name: 'Iron Bar', art: 'bar', colours: { a: '#f6f3ec', b: '#cfcbc2', c: '#86827a', n: '#a7a39a' } },
-  { id: 276, key: 'GOLD_INGOT', name: 'Gold Bar', art: 'bar', colours: { a: '#fff0a8', b: '#e7b43c', c: '#a0701b', n: '#c99528' } },
+  { id: 275, key: 'IRON_INGOT', name: 'Iron Ingot', art: 'bar', colours: { a: '#f6f3ec', b: '#cfcbc2', c: '#86827a', n: '#a7a39a' } },
+  { id: 276, key: 'GOLD_INGOT', name: 'Gold Ingot', art: 'bar', colours: { a: '#fff0a8', b: '#e7b43c', c: '#a0701b', n: '#c99528' } },
   { id: 277, key: 'GLINT_GEM', name: 'Glint Gem', art: 'gem' },
+  { id: 278, key: 'BONE', name: 'Bone', art: 'bone' },
+  { id: 279, key: 'ARROW', name: 'Arrow', art: 'arrow' },
+  { id: 280, key: 'ROT_SCRAP', name: 'Rotten Flesh', art: 'scrap' },
 ];
 for (const m of MATERIALS) {
   const art = MATERIAL_ART[m.art];
   I[m.key] = m.id;
-  ITEMS[m.id] = { id: m.id, key: m.key, name: m.name, kind: 'material', max: 64, tool: null, tier: 0, speed: 1, rows: art.rows, colours: m.colours || art.colours };
+  ITEMS[m.id] = { id: m.id, key: m.key, name: m.name, kind: 'material', max: 64, tool: null, tier: 0, speed: 1, rows: art.rows, colours: m.colours || art.colours, food: null };
 }
+
+// ------------------------------------------------------------------ update 6: animal, farming and food items
+// Our own 12 x 12 pixel art. Meats share a shape per animal with a raw and a cooked palette.
+const RAW = (a, f, k, b) => ({ a, f, k, b, l: f }), MEAT_BONE = '#f4ecdc';
+export const FARM_ART = {
+  string: ['..........ab', '.........ab.', '........ab..', '...aaa.ab...', '..ab..ab....', '..a..ab.....', '..ab.a......', '...aab......', '....a.......', '...ab.......', '..ab........', '.ab.........'],
+  feather: ['..........kk', '........kaak', '.......kaabk', '......kaabk.', '.....kaabbk.', '....kaabbk..', '...kaabbk...', '...kabbk....', '..kabbk.....', '..kbbk......', '.kqk........', 'kq..........'],
+  leather: ['............', '..kk....kk..', '.kaak..kaak.', '.kaaakkaaak.', '..kaaaaaak..', '..kaabaaak..', '..kaaaabak..', '..kabaaaak..', '.kaaaaaaaak.', '.kaak..kaak.', '..kk....kk..', '............'],
+  flint: ['............', '.....kk.....', '....kabk....', '...kaabbk...', '...kabbbk...', '..kaabbbck..', '..kabbbcck..', '.kaabbbccck.', '.kabbbbccck.', '..kkbbccckk.', '....kkkkk...', '............'],
+  egg: ['............', '....kkkk....', '...kaaabk...', '..klaaaabk..', '..klasaabk..', '.kaaaaaaabk.', '.kaaaasaabk.', '.kasaaaaabk.', '.kaaaaaabbk.', '..kaaasbbk..', '...kkbbkk...', '.....kk.....'],
+  seeds: ['............', '...ab.......', '..aab...ab..', '...b...aab..', '........b...', '.....ab.....', '....aab..ab.', '.ab..b..aab.', 'aab......b..', '.b...ab.....', '....aab.....', '.....b......'],
+  wheat: ['..a..a..a...', '.aba.aba.a..', '.aba.aba.ab.', '..ab.aba.ab.', '..b..ab..b..', '...s..s.s...', '...s..s.s...', '....s.ss....', '....kkkk....', '....s.ss....', '...s..s.s...', '..s...s..s..'],
+  carrot: ['........g.g.', '.......gghg.', '........gg..', '.......ooo..', '......oooc..', '.....ooolc..', '....ooooc...', '...oolocc...', '...oooc.....', '..oocc......', '.occ........', '.c..........'],
+  bread: ['............', '............', '...kkkkkk...', '..kaalaaaak.', '.kaalaalaabk', '.kalaalaaabk', 'kaaaaaaaaabk', 'kbaaaaaaabbk', 'kbbbbbbbbbbk', '.kkkkkkkkkk.', '............', '............'],
+  slab: ['............', '...kkkkk....', '..kaaaaak...', '.kaafaaaak..', '.kaffaaaaak.', 'kaaaaaffaak.', 'kaaaafaaaaak', 'kfaaaaaaaaak', 'kffaaaaaafk.', '.kffaaaaffk.', '..kkffffkk..', '....kkkk....'],
+  chop: ['............', '....kkkkk...', '...kaaaaak..', '..kaafaaaak.', '..kaaaffaak.', '..kaaaaaak..', '...kaaaak...', '...kbbbk....', '..kbbbk.....', '.kbbk.......', 'kbbk........', 'kkk.........'],
+  leg: ['............', '.....kkkk...', '....kaaaak..', '...kaaaaaak.', '...kaalaaak.', '...kaaaaaak.', '....kaaaak..', '.....kaak...', '....kbbk....', '...kbbk.....', '.kkbbk......', 'kbbkk.......'],
+  cutlet: ['...b..b.....', '..kb.kb.....', '..kbkkbk....', '.kaaaaaak...', 'kaaffaaaak..', 'kaaaaffaak..', 'kaaaaaaaaak.', 'kfaaaaaaaak.', '.kffaaaaak..', '..kkffffk...', '....kkkk....', '............'],
+  haunch: ['............', '............', '.....kkkk...', '....kaaaak..', '...kaalaak..', '...kaaaaak..', '..kaaaaaak..', '..kaaaaak...', '.kaaaakk....', 'kaaakk......', 'kkkk........', '............'],
+  hide: ['............', '............', '...kk..kk...', '..kaak.kak..', '..kabaaaak..', '.kaaaabaak..', '.kaabaaaak..', '..kaaaabak..', '..kaaaaak...', '...kk.kk....', '............', '............'],
+  bucket: ['............', '....kkkk....', '...k....k...', '..k......k..', '.kkeeeeeekk.', '.keeeeeeeek.', '.kaallaaabk.', '..kaalaabk..', '..kaalaabk..', '..kaaaaabk..', '...kaaabk...', '...kkkkkk...'],
+  milkbucket: ['............', '....kkkk....', '...k....k...', '..k......k..', '.kkmmmmmmkk.', '.kmmwmmmwmk.', '.kaamlaaabk.', '..kaml.abk..', '..kaalaabk..', '..kaaaaabk..', '...kaaabk...', '...kkkkkk...'],
+  shears: ['.k........k.', '.kl......lk.', '..kl....lk..', '..kl....lk..', '...kl..lk...', '....kllk....', '.....pp.....', '....dkkd....', '...dd..dd...', '..dd....dd..', '.dd......dd.', '.dd......dd.'],
+  bow: ['...kkk......', '..kaabk.....', '..kab.kk....', '.kab...ks...', '.kab....s...', '.kkg....s...', '.kkg....s...', '.kab....s...', '.kab...ks...', '..kab.kk....', '..kaabk.....', '...kkk......'],
+  bowl: ['............', '............', '............', '............', 'kkkkkkkkkkkk', 'kaalllllaabk', '.kaaaaaaabk.', '.kaaaaaaabk.', '..kaaaaabk..', '...kkkkkk...', '....kkkk....', '............'],
+};
+const FARM_COLOURS = {
+  string: { a: '#f4efe4', b: '#b9b2a2' },
+  feather: { a: '#fbf8f0', b: '#d8d2c4', k: '#5b5446', q: '#8a7a5c' },
+  leather: { a: '#a0643a', b: '#7c4a28', k: '#4a2a16' },
+  flint: { a: '#7d8088', b: '#4a4c52', c: '#2c2d31', k: '#17181b' },
+  egg: { a: '#f1dfbd', b: '#cdb78f', l: '#fffaf0', s: '#b89c6c', k: '#6e5a3c' },
+  seeds: { a: '#d9c06a', b: '#8e7a32' },
+  wheat: { a: '#e7c35a', b: '#b48a2c', s: '#c9a94a', k: '#7a5a2a' },
+  carrot: { g: '#5f8f3a', h: '#8cc04f', o: '#e8782a', l: '#ffb15a', c: '#b0501a' },
+  bread: { a: '#d9a04e', l: '#f2cf86', b: '#a8692c', k: '#5a3416' },
+  hide: { a: '#b89a78', b: '#8e7456', k: '#4e3e2a' },
+  bucket: { a: '#c8c4bc', l: '#f2efe8', b: '#86827a', k: '#3e3c38', e: '#4a4640' },
+  milkbucket: { a: '#c8c4bc', l: '#f2efe8', b: '#86827a', k: '#3e3c38', m: '#fbfaf4', w: '#dfe5ee' },
+  shears: { l: '#e8ecf0', k: '#6a707a', p: '#2c2f34', d: '#c8402e' },
+  bow: { a: '#b98a52', b: '#7a522d', k: '#4a2e16', g: '#e2cf9c', s: '#efe9dc' },
+  bowl: { a: '#a8743f', l: '#5e3a1c', b: '#7a4f28', k: '#3e2410' },
+};
+const MEAT = {
+  raw_beef: RAW('#c8464a', '#f0d2c4', '#5e1c1e'), steak: RAW('#8a4e2a', '#c58a52', '#3a1e10'),
+  raw_pork: RAW('#ee9c98', '#fbd2cc', '#7a3a38', MEAT_BONE), cooked_pork: RAW('#c47a48', '#e3a66e', '#4e2a14', '#e8dcc0'),
+  raw_chicken: RAW('#f2c4b0', '#fae0d2', '#8a5a48', MEAT_BONE), cooked_chicken: RAW('#c88a44', '#e8b870', '#5a3416', '#efe3c6'),
+  raw_mutton: RAW('#d2585a', '#f3dccd', '#5e2020', MEAT_BONE), cooked_mutton: RAW('#9a5a34', '#d8a062', '#3e2212', '#e8dcc0'),
+  raw_rabbit: RAW('#e0968c', '#f2bcb0', '#7a3a34'), cooked_rabbit: RAW('#b87a48', '#daa86e', '#4e2a14'),
+};
+// Food: points restored (2 = one icon) and saturation, the genre's standard values. queasy: chance of a queasy belly
+// (hunger drains faster for a while), as raw chicken and rotten flesh do.
+export const FOOD = {
+  280: { food: 4, sat: 0.8, queasy: 0.8 }, 288: { food: 3, sat: 3.6 }, 289: { food: 5, sat: 6 },
+  290: { food: 3, sat: 1.8 }, 291: { food: 8, sat: 12.8 }, 292: { food: 3, sat: 1.8 }, 293: { food: 8, sat: 12.8 },
+  294: { food: 2, sat: 1.2, queasy: 0.3 }, 295: { food: 6, sat: 7.2 }, 296: { food: 2, sat: 1.2 }, 297: { food: 6, sat: 9.6 },
+  298: { food: 3, sat: 1.8 }, 299: { food: 5, sat: 6 },
+};
+export const FARM_ITEMS = [
+  { id: 281, key: 'STRING', name: 'String', art: 'string' },
+  { id: 282, key: 'FEATHER', name: 'Feather', art: 'feather' },
+  { id: 283, key: 'LEATHER', name: 'Leather', art: 'leather' },
+  { id: 284, key: 'FLINT', name: 'Flint', art: 'flint' },
+  { id: 285, key: 'EGG', name: 'Egg', art: 'egg', max: 16, use: 'throw' },
+  { id: 286, key: 'SEEDS', name: 'Seeds', art: 'seeds', plant: B.WHEAT_0 },
+  { id: 287, key: 'WHEAT', name: 'Wheat', art: 'wheat' },
+  { id: 288, key: 'CARROT', name: 'Carrot', art: 'carrot', plant: B.CARROTS_0 },
+  { id: 289, key: 'BREAD', name: 'Bread', art: 'bread' },
+  { id: 290, key: 'RAW_BEEF', name: 'Raw Beef', art: 'slab', meat: 'raw_beef' },
+  { id: 291, key: 'STEAK', name: 'Steak', art: 'slab', meat: 'steak' },
+  { id: 292, key: 'RAW_PORK', name: 'Raw Pork', art: 'chop', meat: 'raw_pork' },
+  { id: 293, key: 'COOKED_PORK', name: 'Cooked Pork', art: 'chop', meat: 'cooked_pork' },
+  { id: 294, key: 'RAW_CHICKEN', name: 'Raw Chicken', art: 'leg', meat: 'raw_chicken' },
+  { id: 295, key: 'COOKED_CHICKEN', name: 'Cooked Chicken', art: 'leg', meat: 'cooked_chicken' },
+  { id: 296, key: 'RAW_MUTTON', name: 'Raw Mutton', art: 'cutlet', meat: 'raw_mutton' },
+  { id: 297, key: 'COOKED_MUTTON', name: 'Cooked Mutton', art: 'cutlet', meat: 'cooked_mutton' },
+  { id: 298, key: 'RAW_RABBIT', name: 'Raw Rabbit', art: 'haunch', meat: 'raw_rabbit' },
+  { id: 299, key: 'COOKED_RABBIT', name: 'Cooked Rabbit', art: 'haunch', meat: 'cooked_rabbit' },
+  { id: 300, key: 'RABBIT_HIDE', name: 'Rabbit Hide', art: 'hide' },
+  { id: 301, key: 'BUCKET', name: 'Bucket', art: 'bucket', max: 16, use: 'bucket' },
+  { id: 302, key: 'MILK_BUCKET', name: 'Milk Bucket', art: 'milkbucket', max: 1, drink: true },
+  { id: 303, key: 'SHEARS', name: 'Shears', art: 'shears', max: 1, use: 'shears' },
+  { id: 304, key: 'BOW', name: 'Bow', art: 'bow', max: 1 },
+  { id: 305, key: 'BOWL', name: 'Bowl', art: 'bowl' },
+];
+for (const m of FARM_ITEMS) {
+  I[m.key] = m.id;
+  ITEMS[m.id] = { id: m.id, key: m.key, name: m.name, kind: 'material', max: m.max || 64, tool: null, tier: 0, speed: 1, rows: FARM_ART[m.art], colours: m.meat ? MEAT[m.meat] : FARM_COLOURS[m.art], food: FOOD[m.id] || null, plant: m.plant || 0, use: m.use || null, drink: !!m.drink };
+}
+ITEMS[280].food = FOOD[280]; I.ROTTEN_FLESH = 280;
+// What a held item does. foodOf -> { food, sat, queasy } | null; plantOf -> the crop block it plants on farmland, or 0.
+export const foodOf = (id) => (ITEMS[id] && ITEMS[id].food) || null;
+export const isFood = (id) => !!foodOf(id);
+export const isDrink = (id) => !!(ITEMS[id] && ITEMS[id].drink);
+export const plantOf = (id) => (ITEMS[id] && ITEMS[id].plant) || 0;
+export const isHoe = (id) => !!(ITEMS[id] && ITEMS[id].tool === 'hoe');
+export const useOf = (id) => (ITEMS[id] && ITEMS[id].use) || null;
 export const MAT_VOXEL = 0.0125; // metres per art pixel for a material in the hand or on the ground
 
 const blockInfo = [];
-for (const b of BLOCKS) if (b) blockInfo[b.id] = { id: b.id, name: b.name, kind: 'block', block: b, max: 64, tool: null, tier: 0, speed: 1, cross: !!b.cross };
+for (const b of BLOCKS) if (b) blockInfo[b.id] = { id: b.id, name: b.name, kind: 'block', block: b, max: 64, tool: null, tier: 0, speed: 1, cross: !!(b.cross || b.card) };
+// Blocks drawn as a flat card in the hand, on the ground and on the HUD: plants, and `card` blocks such as the torch.
+export const isFlat = (id) => id > 0 && id < FIRST_ITEM && !!(CROSS[id] || (BLOCKS[id] && BLOCKS[id].card));
 
 // The id an item is kept as: blocks with facings (chest, furnace, lit furnace) all count as their base block.
 export function itemBase(id) { if (id > 0 && id < FIRST_ITEM) { const b = BLOCKS[id]; if (b && b.base !== undefined && b.base !== id) return b.base; } return id; }
@@ -319,11 +486,11 @@ export function makeItemMesh(id, atlas) {
   let g = _cache.get(id);
   if (!g) {
     if (ITEMS[id]) g = ITEMS[id].kind === 'material' ? materialGeometry(id) : toolGeometry(id);
-    else if (CROSS[id]) g = crossGeometry(id, atlas, 1);
+    else if (isFlat(id)) g = crossGeometry(id, atlas, 1);
     else g = blockGeometry(id, atlas, 1);
     _cache.set(id, g);
   }
-  const mesh = new THREE.Mesh(g, ITEMS[id] ? m.tool : CROSS[id] ? m.cross : m.block);
+  const mesh = new THREE.Mesh(g, ITEMS[id] ? m.tool : isFlat(id) ? m.cross : m.block);
   mesh.userData.itemId = id; mesh.castShadow = false; mesh.receiveShadow = false;
   return mesh;
 }

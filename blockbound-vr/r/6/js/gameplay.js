@@ -9,10 +9,21 @@
 // everything back out of the scene so main can build a fresh gameplay for the next world.
 // Update 4: the WORLDS board has a COLOUR tab. A pick saves settings.colour and calls onColour(hex) (main tints hands,
 // body and tells the net); onColour is also called once at the start with the saved colour.
+// Update 5: health and fighting (health.js). 10 hearts on the wrist and the laptop strip, slow regen, gp.hurt(amount,
+// fromPos) (red flash round the view, both hands buzz, hurt sound, knockback), DEFEATED at 0 (the pack drops where you
+// fell, back at world.spawnPoint() after 3 s through onRespawn(headPos), full health; saved with the player). A fast hand
+// (trigger held or not) or a held tool's head through a night monster hits it (mobs.hitTest / mobs.damage from mobs.js);
+// a strike that finds a monster never digs the block behind it. Laptop: left click on a monster within reach hits it.
+// Update 6: farm animals (animals.js) are hit by the same fists and tools; hunger (health.js Hunger: food icons, exhaustion,
+// regen only at 18+, starving) and eating (hold food at your mouth for 1.6 s, laptop: hold right mouse); the right grip with
+// shears on a sheep shears it, with a bucket on a cow or goat milks it, with an animal's food on it feeds it (breeding);
+// with a hoe on grass or dirt it tills farmland; with seeds or a carrot at farmland it plants them. Thrown eggs (the quick
+// trigger tap) may hatch a chick. Broken blocks drop through blocks.js: a `drops(rand)` function when a block has one,
+// else the fixed `drop`.
 import * as THREE from 'three';
-import { BLOCKS, SOLID, CROSS, LIQUID, AIR, UNLOADED, B, replaceable, withFacing, facingToward } from './blocks.js';
+import { BLOCKS, SOLID, CROSS, LIQUID, AIR, UNLOADED, B, replaceable, withFacing, facingToward, GROUND, CROP, TORCH, supportOK } from './blocks.js';
 import { Inventory, HOTBAR } from './inventory.js';
-import { itemInfo, isBlockItem, isTool, isMaterial, toolPower, makeItemMesh, toolHeadOffset, blockColour } from './items.js';
+import { itemInfo, isBlockItem, isTool, isMaterial, toolPower, makeItemMesh, toolHeadOffset, blockColour, ITEMS, foodOf, isDrink, plantOf, isHoe, useOf, isFlat } from './items.js';
 import { createDrops } from './drops.js';
 import { createHud } from './hud.js';
 import { createPanels } from './panels.js';
@@ -20,6 +31,9 @@ import { createFx, CRACK_STAGES } from './fx.js';
 import { createAmbience } from './ambience.js';
 import { createWorldsPanel, pushRecent, cleanColour } from './worlds.js';
 import { createNetDrops, listen } from './netdrops.js';
+import { Health, HEALTH, FIGHT, fistDamage, toolDamage, knockVector, createHurtFx, Hunger, HUNGER, EAT } from './health.js';
+
+export const FARM = { EGG: 285, BUCKET: 301, MILK_BUCKET: 302, animalReach: 0.25, animalRay: 2.5, eggSpeed: 9, eggUp: 1.5, eggLife: 5, hatch: 1 / 8, hatchFour: 1 / 32 };
 
 export const STRIKE = { minSpeed: 1.2, fullSpeed: 3.0, cooldown: 0.16, decayAfter: 2.5, decayTime: 1.5, reach: 4.5, laptopRate: 0.25, toolSpeed: 2.0 };
 export const BODY = { headR: 0.15, bodyR: 0.15, bodyDown: 0.7 }; // head sphere + a short body below it (hands are the legs)
@@ -40,10 +54,29 @@ export const bodyFor = (S = 1) => (S === 1 ? BODY : { headR: BODY.headR * S, bod
 export const stationKind = (id) => { const b = BLOCKS[id]; return (b && b.station) || null; };
 const cellKey = (x, y, z) => ((x + 32768) * 65536 + (z + 32768)) * 128 + y;
 
+// What a broken block drops: [[id, count], ...]. A block with a drops(rand) function (crops, gravel, tall grass) says
+// itself; it may answer an id, [id, count], { id, count } or a list of those (null / 0 for nothing). Otherwise its fixed
+// `drop`. Nothing below its `needs` tier.
+export function blockDrops(id, tier = 0, rand = Math.random) {
+  const b = BLOCKS[id]; if (!b || tier < (b.needs || 0)) return [];
+  if (typeof b.drops === 'function') {
+    let r = null; try { r = b.drops(rand); } catch (e) { console.warn('drops', id, e); r = null; }
+    const out = [], one = (q) => {
+      if (q == null || q === 0) return;
+      if (typeof q === 'number') { if (q > 0) out.push([q | 0, 1]); return; }
+      if (Array.isArray(q) && q.length === 2 && typeof q[0] === 'number' && typeof q[1] === 'number' && q[1] <= 64) { if (q[0] > 0 && q[1] > 0) out.push([q[0] | 0, q[1] | 0]); return; }
+      if (Array.isArray(q)) { for (const e of q) one(e); return; }
+      if (typeof q === 'object' && q.id > 0 && (q.count === undefined || q.count > 0)) out.push([q.id | 0, q.count === undefined ? 1 : q.count | 0]);
+    };
+    one(r); return out;
+  }
+  return b.drop != null ? [[b.drop, 1]] : [];
+}
+
 // Block damage bookkeeping. hit() adds damage = strength x tool multiplier; the block breaks at its hardness.
 // Damage left alone for decayAfter seconds drains away. Pure apart from world.getBlock/setBlock (tested in node).
 export class Breaker {
-  constructor(world) { this.world = world; this.map = new Map(); this.latest = []; this.stations = null; this.beforeBreak = null; }
+  constructor(world) { this.world = world; this.map = new Map(); this.latest = []; this.stations = null; this.beforeBreak = null; this.rand = Math.random; }
   hit(x, y, z, strength, itemId = 0) {
     const w = this.world, id = w.getBlock(x, y, z), b = BLOCKS[id];
     if (!b || id === AIR || id === UNLOADED || b.liquid || !(b.hardness > 0) || !(strength > 0)) return { state: 'none', id };
@@ -67,9 +100,10 @@ export class Breaker {
       if (this.stations && typeof this.stations.broken === 'function') { try { contents = this.stations.broken(x, y, z) || null; } catch (e) { console.warn('stations.broken', e); } }
     }
     w.setBlock(x, y, z, wet ? B.WATER : AIR);
-    const res = { state: 'broken', id, x, y, z, drop: tier >= (b.needs || 0) && b.drop != null ? b.drop : null, extra: null, contents: contents && contents.length ? contents : null };
+    const drops = blockDrops(id, tier, this.rand);
+    const res = { state: 'broken', id, x, y, z, drop: drops.length ? drops[0][0] : null, drops, extra: null, contents: contents && contents.length ? contents : null };
     const above = w.getBlock(x, y + 1, z);
-    if (!b.cross && CROSS[above]) { w.setBlock(x, y + 1, z, AIR); this.forget(x, y + 1, z); res.extra = { id: above, x, y: y + 1, z, drop: BLOCKS[above].drop }; }
+    if (!b.cross && GROUND[above]) { w.setBlock(x, y + 1, z, AIR); this.forget(x, y + 1, z); const ed = blockDrops(above, 9, this.rand); res.extra = { id: above, x, y: y + 1, z, drop: ed.length ? ed[0][0] : null, drops: ed }; }
     return res;
   }
   forget(x, y, z) { const e = this.map.get(cellKey(x, y, z)); if (e) { this.map.delete(e.key); this.latest = this.latest.filter((q) => q !== e); } }
@@ -116,8 +150,8 @@ export function hitsPlayer(x, y, z, head, o = BODY) {
 export function canPlace(world, x, y, z, id, head = null, o = BODY) {
   if (!isBlockItem(id) || LIQUID[id] || id === UNLOADED) return false;
   const cur = world.getBlock(x, y, z);
-  if (cur === UNLOADED || cur === id || !replaceable(cur)) return false;
-  if (CROSS[id]) { const under = world.getBlock(x, y - 1, z); return cur === AIR && under !== UNLOADED && SOLID[under] === 1; }
+  if (cur === UNLOADED || cur === id || !replaceable(cur) || CROP[cur]) return false; // a crop is never built over
+  if (CROSS[id] || GROUND[id]) { const under = world.getBlock(x, y - 1, z); return cur === AIR && under !== UNLOADED && SOLID[under] === 1 && supportOK(id, under); } // plants, torches: on top of a block
   let touch = false;
   for (const [dx, dy, dz] of NEIGH) { const n = world.getBlock(x + dx, y + dy, z + dz); if (n !== UNLOADED && SOLID[n]) { touch = true; break; } }
   if (!touch) return false;
@@ -188,7 +222,7 @@ export function worldLine(code, net) {
 }
 
 // onColour(hex): the player's colour ('#rrggbb'), once at the start (the saved settings.colour) and on every pick.
-export function createGameplay({ scene, camera, world, loco, hands = null, input, audio = null, settings = null, storage = undefined, stations: givenStations, recipes: givenRecipes, travel = null, net = null, code: givenCode, onColour = null }) {
+export function createGameplay({ scene, camera, world, loco, hands = null, input, audio = null, settings = null, storage = undefined, stations: givenStations, recipes: givenRecipes, travel = null, net = null, code: givenCode, onColour = null, mobs: givenMobs = null, onRespawn: givenRespawn = null, animals: givenAnimals = null }) {
   const sound = audio || { play() {}, loop() { return { setGain() {}, setPos() {}, stop() {} }; } };
   const store = storage !== undefined ? storage : (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   const atlas = world.atlas || null;
@@ -203,6 +237,17 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   if (code && store) pushRecent(store, code); // joined by link or by the board: it's a recent code either way
   const netDrops = createNetDrops({ drops, net, inventory, audio: sound, where: () => loco.head });
   const spawnDrop = (id, n, pos, vel, delay) => netDrops.spawn(id, n, pos, vel, delay);
+  // health (update 5). mobs: mobs.js's object (or a function giving it), may be null or set later (gp.mobs = m).
+  const health = new Health(HEALTH.max), hurtFx = createHurtFx(camera);
+  let mobsRef = givenMobs, respawnCb = typeof givenRespawn === 'function' ? givenRespawn : null, deathPos = null, lastSec = -1, lastMobHit = null;
+  const mobHitAt = { left: -9, right: -9 };
+  health.onChange.add((h, what) => hud.setHealth(h.hp, h.max, { glow: what === 'hurt' || what === 'heal' }));
+  hud.setHealth(health.hp, health.max);
+  // hunger and animals (update 6). animals: animals.js's object (or a function giving it), may be set later (gp.animals = a).
+  const hunger = new Hunger();
+  hunger.onChange.add((h, what) => hud.setFood(h.food, h.max, { queasy: h.queasy, glow: what === 'eat' }));
+  hud.setFood(hunger.food, hunger.max);
+  let animalsRef = givenAnimals;
   const netError = () => { try { const e = net && net.error; return e ? String(e.message || e) : ''; } catch { return ''; } };
   // your colour: saved in settings.colour, shown on the board's COLOUR tab, handed to main
   let colour = cleanColour(settings && typeof settings.get === 'function' ? settings.get('colour') : null);
@@ -249,11 +294,11 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   let time = 0, saveT = 0, fullT = 0, loaded = false, laptopHitT = 0, tabPressed = false, ownSet = -1, ownDelta = 0, shiftHeld = false, placeBuf = 0, waterAny = -9, heldT = 0;
   const last = { left: -9, right: -9 }, toolArm = { ok: true, t: 0 };
   const V = () => new THREE.Vector3();
-  const handState = () => ({ tip: V(), prev: V(), vel: V(), speed: 0, has: false, wet: false, wetT: 0, waterT: -9 });
+  const handState = () => ({ tip: V(), prev: V(), from: V(), vel: V(), speed: 0, has: false, wet: false, wetT: 0, waterT: -9 });
   const hand = { left: handState(), right: handState() };
   const btnState = () => ({ trig: false, grip: false, a: false, b: false, trigDown: false, gripDown: false, aDown: false, bDown: false, flick: false, flickDir: 0 });
   const btn = { left: btnState(), right: btnState() };
-  const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _s = V(), _q = new THREE.Quaternion(), _col = new THREE.Color(), cell = { x: 0, y: 0, z: 0, id: 0 }, ghost = { x: 0, y: 0, z: 0, ok: false, how: '' }, found = { x: 0, y: 0, z: 0, id: 0 };
+  const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _s = V(), _f = V(), _g = V(), _k = V(), _q = new THREE.Quaternion(), _col = new THREE.Color(), cell = { x: 0, y: 0, z: 0, id: 0 }, ghost = { x: 0, y: 0, z: 0, ok: false, how: '' }, found = { x: 0, y: 0, z: 0, id: 0 };
   const toolHead = { now: V(), prev: V(), has: false, id: 0 };
   const targets = [{ p: loco.head, r: 1.0 }, { p: hand.left.tip, r: 1.0 }, { p: hand.right.tip, r: 1.0 }];
 
@@ -291,7 +336,7 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     heldMesh = makeItemMesh(id, atlas);
     if (isTool(id)) { heldMesh.scale.setScalar(k); heldMesh.position.set(0, 0, 0); }
     else if (isMaterial(id)) { heldMesh.scale.setScalar(k); heldMesh.position.set(0, 0.02 * k, 0.06 * k); }
-    else if (CROSS[id]) { heldMesh.scale.setScalar(0.2 * k); heldMesh.position.set(0, 0.06 * k, 0.05 * k); }
+    else if (isFlat(id)) { heldMesh.scale.setScalar(0.2 * k); heldMesh.position.set(0, 0.06 * k, 0.05 * k); }
     else { heldMesh.scale.setScalar(0.13 * k); heldMesh.position.set(0, 0.01 * k, 0.06 * k); }
     anchorOf('right').add(heldMesh);
   }
@@ -319,8 +364,9 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
       const h = hand[side], L = loco[side];
       let got = false; try { if (hands && hands.tip) { hands.tip(side, h.tip); got = true; } } catch { got = false; }
       if (!got && L && L.last) h.tip.copy(L.last);
-      if (h.has && dt > 0) { h.vel.subVectors(h.tip, h.prev).multiplyScalar(1 / dt); h.speed = Math.min(15 * scale(), h.vel.length()); } else h.speed = 0;
-      h.prev.copy(h.tip); h.has = true;
+      const jumped = h.has && h.tip.distanceToSquared(h.prev) > (FIGHT.teleport * scale()) ** 2; // teleported / respawned: no swing
+      if (h.has && dt > 0 && !jumped) { h.vel.subVectors(h.tip, h.prev).multiplyScalar(1 / dt); h.speed = Math.min(15 * scale(), h.vel.length()); } else { h.speed = 0; h.vel.set(0, 0, 0); }
+      h.from.copy(jumped || !h.has ? h.tip : h.prev); h.prev.copy(h.tip); h.has = true;
     }
   }
   function handForward(side, out) {
@@ -337,6 +383,7 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
 
   // ---- breaking
   function strike(side, x, y, z, strength, itemId, point, normal) {
+    if (health.dead || time - mobHitAt[side] < FIGHT.cooldown) return null; // that swing hit a monster: the block behind it is safe
     if (time - last[side] < STRIKE.cooldown) return null; last[side] = time;
     const res = breaker.hit(x, y, z, strength, itemId); if (res.state === 'none') return res;
     const b = BLOCKS[res.id], fam = b.sound || 'stone', centre = _e.set(x + 0.5, y + 0.5, z + 0.5);
@@ -351,17 +398,20 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     const b = BLOCKS[res.id]; blockColour(res.id, atlas, _col);
     sound.play('break_' + (b.sound || 'stone'), { pos: centre, gain: 0.9 }); fx.burst(centre, null, _col, b.cross ? 5 : 14, 2.2);
     if (input.pulse && side) input.pulse(side, 0.85, 55);
-    if (res.drop != null) spawnDrop(res.drop, 1, centre);
+    if (res.drops) { for (const [id, n] of res.drops) spawnDrop(id, n, centre); } else if (res.drop != null) spawnDrop(res.drop, 1, centre);
     if (res.contents) for (const s of res.contents) if (s && s.count > 0) spawnDrop(s.id, s.count, centre);
-    if (res.extra && res.extra.drop != null) spawnDrop(res.extra.drop, 1, _a.set(res.extra.x + 0.5, res.extra.y + 0.3, res.extra.z + 0.5));
+    if (res.extra) { const at = _a.set(res.extra.x + 0.5, res.extra.y + 0.3, res.extra.z + 0.5); if (res.extra.drops) { for (const [id, n] of res.extra.drops) spawnDrop(id, n, at); } else if (res.extra.drop != null) spawnDrop(res.extra.drop, 1, at); }
+    hunger.exhaust(HUNGER.dig);
   }
-  // Plants go with any touch of a hand (running through grass, a swipe at a bloom).
+  // Plants go with any touch of a hand (running through grass, a swipe at a bloom). Crops and torches only with the trigger
+  // held (running past your farm never flattens it).
   function touchPlants() {
     for (const side of SIDES) {
       const h = hand[side]; if (h.speed < 0.4 * scale() && !btn[side].trig) continue;
       for (let k = 0; k < 2; k++) {
         const p = k ? loco[side] && loco[side].last : h.tip; if (!p) continue; const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z), id = world.getBlock(x, y, z);
-        if (!CROSS[id]) continue; const res = breaker.breakAt(x, y, z, 9); if (res.state === 'broken') broke(res, null, _e.set(x + 0.5, y + 0.3, z + 0.5));
+        if (!CROSS[id] && !TORCH[id]) continue; if ((CROP[id] || TORCH[id]) && !btn[side].trig) continue; // crops and torches: only on purpose (trigger held)
+        const res = breaker.breakAt(x, y, z, 9); if (res.state === 'broken') broke(res, null, _e.set(x + 0.5, y + 0.3, z + 0.5));
       }
     }
   }
@@ -373,7 +423,15 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     a.updateWorldMatrix(true, false); toolHeadOffset(id, toolHead.now).multiplyScalar(heldK || 1); a.localToWorld(toolHead.now);
     const inSolid = SOLID[world.getBlock(Math.floor(toolHead.now.x), Math.floor(toolHead.now.y), Math.floor(toolHead.now.z))] === 1;
     if (!inSolid || time - toolArm.t > 0.35) toolArm.ok = true;
-    if (toolHead.has && btn.right.trig && toolArm.ok && dt > 0) {
+    let mobbed = false;
+    if (toolHead.has && dt > 0 && anyTargets()) { // the tool's head through a monster (or animal) hits it (trigger or not) and digs nothing
+      const S = scale(), speed = toolHead.now.distanceTo(toolHead.prev) / dt;
+      if (speed > FIGHT.minSpeed * S && speed < 60 * S) {
+        const mob = mobAlong(toolHead.prev, toolHead.now, FIGHT.radius * S);
+        if (mob) { mobbed = true; hitMob('right', mob, toolDamage(id) || fistDamage(0, speed, S), mobDir(_f.subVectors(toolHead.now, toolHead.prev), _g), toolHead.now); }
+      }
+    }
+    if (toolHead.has && !mobbed && btn.right.trig && toolArm.ok && dt > 0) {
       _a.subVectors(toolHead.now, toolHead.prev); const len = _a.length(), speed = len / dt, S = scale();
       if (speed > STRIKE.toolSpeed * S && len > 1e-4) {
         _a.multiplyScalar(1 / len); const hit = world.raycast(toolHead.prev, _a, len + 0.02 * S);
@@ -383,13 +441,124 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     toolHead.prev.copy(toolHead.now); toolHead.has = true;
   }
 
+  // ---- fighting (update 5)
+  const mobsNow = () => { const m = typeof mobsRef === 'function' && typeof mobsRef.hitTest !== 'function' ? mobsRef() : mobsRef; return m && typeof m.hitTest === 'function' ? m : null; };
+  const animalsNow = () => { const m = typeof animalsRef === 'function' && typeof animalsRef.hitTest !== 'function' ? animalsRef() : animalsRef; return m && typeof m.hitTest === 'function' ? m : null; };
+  const anyTargets = () => !!(mobsNow() || animalsNow());
+  // The monster (or farm animal) a segment a -> b (radius r) passes through, or null (a dead one doesn't count).
+  const okHit = (hit) => !!hit && !(typeof hit.hp === 'number' && hit.hp <= 0) && hit.dead !== true && hit.dying !== true;
+  function mobAlong(a, b, r) {
+    if (!a || !b) return null;
+    const m = mobsNow(), an = animalsNow();
+    let hit = null; if (m) { try { hit = m.hitTest(a, b, r); } catch (e) { hit = null; } }
+    if (okHit(hit)) return hit;
+    hit = null; if (an) { try { hit = an.hitTest(a, b, r); } catch (e) { hit = null; } }
+    return okHit(hit) ? hit : null;
+  }
+  const systemOf = (t) => { const an = animalsNow(); return t && typeof t.u === 'string' && an ? an : mobsNow(); };
+  // The push direction for a hit: along the swing, mostly level.
+  function mobDir(v, out) {
+    out.copy(v); out.y = Math.max(-0.2 * Math.hypot(out.x, out.z), Math.min(0.5 * Math.hypot(out.x, out.z) + 0.2 * Math.abs(out.y), out.y));
+    if (out.lengthSq() < 1e-8) { out.set(0, 0, -1).applyQuaternion(loco.headRotation || _q.identity()); out.y = 0; }
+    return out.lengthSq() > 1e-8 ? out.normalize() : out.set(0, 0, -1);
+  }
+  // One hit per hand per FIGHT.cooldown. Returns true if it landed.
+  function hitMob(side, mob, amount, dir, at) {
+    if (health.dead || !mob || !(amount > 0) || time - mobHitAt[side] < FIGHT.cooldown) return false;
+    const m = systemOf(mob); if (!m) return false;
+    mobHitAt[side] = time; last[side] = time; // the block behind is left alone too
+    hunger.exhaust(HUNGER.swing);
+    try { m.damage(mob.id, amount, dir.clone ? dir.clone() : dir); } catch (e) { console.warn('mobs.damage', e); }
+    const p = (mob.pos && Number.isFinite(mob.pos.x)) ? mob.pos : (mob.position && Number.isFinite(mob.position.x)) ? mob.position : at;
+    sound.play('punch_mob', { pos: p, gain: Math.min(1, 0.45 + amount * 0.07) });
+    if (input.pulse) input.pulse(side, Math.min(1, 0.55 + amount * 0.05), 45);
+    if (fx.burst && at) fx.burst(at, null, _col.set(0xefe3c6), 4, 1.2);
+    lastMobHit = { side, id: mob.id, amount, t: time };
+    return true;
+  }
+  // Fast knuckles (either hand, trigger or not) through a monster between last frame and this one.
+  function fight() {
+    if (!anyTargets()) return;
+    const S = scale(), r = FIGHT.radius * S;
+    for (const side of SIDES) {
+      const h = hand[side]; if (!h.has || !(h.speed >= FIGHT.minSpeed * S) || time - mobHitAt[side] < FIGHT.cooldown) continue;
+      const mob = mobAlong(h.from, h.tip, r); if (!mob) continue;
+      hitMob(side, mob, fistDamage(side === 'right' ? inventory.selectedId() : 0, h.speed, S), mobDir(h.vel, _d), h.tip);
+    }
+  }
+
+  // ---- health (update 5)
+  function hurt(amount, fromPos = null) {
+    if (disposed || health.dead) return 0;
+    const r = health.hurt(amount); if (!(r.dealt > 0)) return 0;
+    const S = scale(); hunger.exhaust(HUNGER.hurt);
+    hurtFx.flash(Math.min(1, 0.45 + r.dealt / 8));
+    if (input.pulse) { input.pulse('left', r.died ? 1 : 0.75, r.died ? 160 : 90); input.pulse('right', r.died ? 1 : 0.75, r.died ? 160 : 90); }
+    sound.play(r.died ? 'player_die' : 'player_hurt', { gain: 0.75 });
+    const from = fromPos && Number.isFinite(fromPos.x + fromPos.y + fromPos.z) ? fromPos : null;
+    if (from && loco.velocity && loco.head) { // pushed away from whatever hit you, a little up
+      knockVector(loco.head, from, S, _k); const v = loco.velocity;
+      v.x += _k.x; v.z += _k.z; v.y = Math.max(v.y, _k.y);
+      const hs = Math.hypot(v.x, v.z), cap = HEALTH.knockCap * S; if (hs > cap) { v.x *= cap / hs; v.z *= cap / hs; }
+    }
+    if (r.died) die();
+    return r.dealt;
+  }
+  // DEFEATED: boards close, the whole pack (and whatever was in a crafting grid or held on the cursor) drops where you fell.
+  function die() {
+    deathPos = loco.head ? loco.head.clone() : new THREE.Vector3();
+    const stacks = [];
+    const keep = (x) => { if (Array.isArray(x)) { for (const q of x) keep(q); } else if (x && x.count > 0 && x.id) stacks.push({ id: x.id, count: x.count }); };
+    if (panels.isOpen) keep(panels.close());
+    if (worlds.isOpen) worlds.hide();
+    keep(inventory.cursor); inventory.cursor = null;
+    for (const st of inventory.slots) keep(st);
+    inventory.clear();
+    dropPack(stacks, deathPos);
+    fx.hideGhost(); fx.hideOutline(); placeBuf = 0; tapStart = -1; lastSec = -1;
+    hud.showNotice('DEFEATED', 'Back in ' + Math.ceil(HEALTH.respawnAfter));
+    save();
+    return stacks;
+  }
+  function dropPack(stacks, at) {
+    const S = scale(), p = _f.copy(at); p.y -= 0.35 * S;
+    stacks.forEach((st, i) => { const a = i * 2.39996, k = 0.6 + (i % 3) * 0.35; spawnDrop(st.id, st.count, p, _g.set(Math.cos(a) * k * 1.6, 2.2 + (i % 4) * 0.25, Math.sin(a) * k * 1.6), 1.2); });
+  }
+  function respawn() {
+    health.revive(); hunger.reset(); eat.t = 0; lastSec = -1; hud.hideNotice(); hud.showName('Back on your feet');
+    let head = bedSpawn(); if (!head) { try { head = world.spawnPoint ? world.spawnPoint() : null; } catch (e) { head = null; } }
+    if (!head || !Number.isFinite(head.x + head.y + head.z)) head = deathPos || (loco.head ? loco.head.clone() : new THREE.Vector3());
+    head = head.clone();
+    for (const sd of SIDES) hand[sd].has = false; toolHead.has = false;
+    let done = false;
+    if (respawnCb) { try { respawnCb(head.clone()); done = true; } catch (e) { console.warn('onRespawn', e); } }
+    if (!done && typeof loco.teleport === 'function') { try { loco.teleport(head.clone(), yawOf(loco.headRotation, _c)); } catch (e) { console.warn('teleport', e); } }
+    if (loco.velocity) loco.velocity.set(0, 0, 0);
+    save({ head }); deathPos = null;
+    return head;
+  }
+  function healthFrame(dt) {
+    const ev = health.update(dt, hunger.canRegen);
+    if (ev === 'regen') hunger.exhaust(HUNGER.healCost);
+    if (!health.dead && hunger.update(dt) === 'starve' && health.hp > HUNGER.starveFloor) { // starving: down to 1 heart, never further
+      health.hurt(Math.min(1, health.hp - HUNGER.starveFloor)); hurtFx.flash(0.35); sound.play('player_hurt', { gain: 0.45 });
+      if (input.pulse) { input.pulse('left', 0.4, 60); input.pulse('right', 0.4, 60); }
+    }
+    if (health.dead) {
+      const left = Math.max(0, Math.ceil(HEALTH.respawnAfter - health.deadT - 1e-6));
+      if (left !== lastSec) { lastSec = left; hud.showNotice('DEFEATED', left > 0 ? 'Back in ' + left : 'Here you go'); }
+      if (ev === 'respawn') respawn();
+    }
+    hurtFx.setHold(health.dead ? 0.75 : 0); hurtFx.update(dt);
+  }
+
   // ---- placing (grip). A station turns its front to the player.
   function placeAt(x, y, z) {
     const sel = inventory.selectedId(), id = placedId(sel, x, z, loco.head); if (!canPlace(world, x, y, z, id, loco.head, bodyFor(scale()))) return false;
     const prev = world.getBlock(x, y, z);
     if (!world.setBlock(x, y, z, id)) return false;
     breaker.forget(x, y, z);
-    if (CROSS[prev] && BLOCKS[prev].drop != null) spawnDrop(BLOCKS[prev].drop, 1, _a.set(x + 0.5, y + 1.1, z + 0.5));
+    if (CROSS[prev]) for (const [did, n] of blockDrops(prev, 9, breaker.rand)) spawnDrop(did, n, _a.set(x + 0.5, y + 1.1, z + 0.5));
     inventory.remove(inventory.selected, 1);
     sound.play('place_' + (BLOCKS[id].sound || 'stone'), { pos: _e.set(x + 0.5, y + 0.5, z + 0.5), gain: 0.8 }); if (input.pulse) input.pulse('right', 0.55, 35);
     return true;
@@ -419,13 +588,25 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   // (or opens a station it points at).
   function laptop(dt) {
     fx.hideGhost(); if (!aimRay(_a, _b)) { fx.hideOutline(); return; }
-    const hit = world.raycast(_a, _b, STRIKE.reach * scale()); if (!hit) { fx.hideOutline(); laptopHitT = 0; return; }
-    fx.showOutline(hit.x, hit.y, hit.z);
+    const hit = world.raycast(_a, _b, STRIKE.reach * scale()); let shielded = false;
+    if (anyTargets()) { // a monster or animal on the view ray: a click within reach hits it; further off it still shields the block behind it
+      const S = scale(), far = hit ? hit.distance : STRIKE.reach * S, near = Math.min(far + 0.05 * S, FIGHT.reach * S);
+      let mob = mobAlong(_a, _f.copy(_a).addScaledVector(_b, near), 0.02 * S), close = !!mob;
+      if (!mob && far > near) mob = mobAlong(_a, _f.copy(_a).addScaledVector(_b, far), 0.02 * S);
+      if (mob) {
+        shielded = true; laptopHitT = 0;
+        if (close && btn.right.trig) hitMob('right', mob, fistDamage(inventory.selectedId(), FIGHT.fullSpeed * S, S), mobDir(_g.copy(_b), _d), _f.copy(_a).addScaledVector(_b, Math.min(near, 1.5 * S)));
+      }
+    }
+    if (btn.right.gripDown && laptopFarm(_a, _b)) { gripUsed = true; fx.hideOutline(); return; } // shears, bucket, food on an animal; hoe; seeds
+    if (!hit) { fx.hideOutline(); laptopHitT = 0; return; }
+    if (shielded) fx.hideOutline(); else fx.showOutline(hit.x, hit.y, hit.z);
+    if (plantOf(inventory.selectedId()) && !shielded) { const c = plantCell(plantGhost, _a, _b); if (c) fx.showGhost(c.x, c.y, c.z); }
     const id = inventory.selectedId();
     let px = hit.x + (hit.nx | 0), py = hit.y + (hit.ny | 0), pz = hit.z + (hit.nz | 0); if (CROSS[hit.id]) { px = hit.x; py = hit.y; pz = hit.z; }
     const ok = isBlockItem(id) && canPlace(world, px, py, pz, placedId(id, px, pz, loco.head), loco.head, bodyFor(scale())); if (ok) fx.showGhost(px, py, pz);
-    if (btn.right.trig) { laptopHitT -= dt; if (btn.right.trigDown || laptopHitT <= 0) { laptopHitT = STRIKE.laptopRate; last.right = -9; strike('right', hit.x, hit.y, hit.z, 1, id, hit.point, _c.set(hit.nx || 0, hit.ny || 0, hit.nz || 0)); } } else laptopHitT = 0;
-    if (btn.right.gripDown) { if (stationKind(hit.id) && !shiftHeld) openStation({ x: hit.x, y: hit.y, z: hit.z, id: hit.id }); else if (ok) placeAt(px, py, pz); }
+    if (btn.right.trig && !shielded) { laptopHitT -= dt; if (btn.right.trigDown || laptopHitT <= 0) { laptopHitT = STRIKE.laptopRate; last.right = -9; strike('right', hit.x, hit.y, hit.z, 1, id, hit.point, _c.set(hit.nx || 0, hit.ny || 0, hit.nz || 0)); } } else laptopHitT = 0;
+    if (btn.right.gripDown && isBed(hit.id) && !shiftHeld) setBed(hit, 'right'); else if (btn.right.gripDown) { if (stationKind(hit.id) && !shiftHeld) openStation({ x: hit.x, y: hit.y, z: hit.z, id: hit.id }); else if (ok) placeAt(px, py, pz); }
   }
 
   // ---- panels: the inventory button opens the station a hand is on, else the one looked at, else the pack
@@ -543,17 +724,41 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   // A quick tap of the right index trigger (pressed and let go within TAP.time with no dig strike in between) throws one
   // of the held item a few steps ahead of you. Holding the trigger while swinging still digs, as before. Laptop: G.
   const TAP = { time: 0.28, ahead: 0.55, speed: 4.2, up: 2.2, delay: 2.0 };
-  let tapStart = -1, gWas = false;
+  let tapStart = -1, gWas = false, tapLeftStart = -1;
+  // Your bed: a tap of either index trigger on a bed (hand on it, or looking at it within 3 m x S) makes it your spawn point
+  // instead of dropping anything. Saved with the player for this world. Respawn goes there while the bed is still standing.
+  let bedAt = null;
+  const isBed = (id) => { const b = BLOCKS[id]; return !!(b && b.bed); };
+  function bedTarget(side) {
+    try { const t = hands && hands.touching ? hands.touching(side) : null; if (t && isBed(t.id)) return { x: t.x, y: t.y, z: t.z }; } catch { /* optional */ }
+    const tip = hand[side].tip, S = scale();
+    for (const dy of [0, -0.12 * S]) { const x = Math.floor(tip.x), y = Math.floor(tip.y + dy), z = Math.floor(tip.z); if (isBed(world.getBlock(x, y, z))) return { x, y, z }; }
+    if (headRay(_d, _e)) { const h = world.raycast(_d, _e, 3 * S); if (h && isBed(h.id)) return { x: h.x, y: h.y, z: h.z }; }
+    return null;
+  }
+  function setBed(b, side) {
+    bedAt = { x: b.x, y: b.y, z: b.z }; hud.showName('Spawn point set at your bed'); sound.play('click', { gain: 0.6 }); sound.play('place_wood', { pos: _a.set(b.x + 0.5, b.y + 0.9, b.z + 0.5), gain: 0.5 });
+    if (input.pulse) { input.pulse(side || 'right', 0.5, 40); } save();
+  }
+  function bedSpawn() {
+    if (!bedAt) return null;
+    if (!isBed(world.getBlock(bedAt.x, bedAt.y, bedAt.z))) { if (world.isLoaded && !world.isLoaded(bedAt.x, bedAt.z)) return new THREE.Vector3(bedAt.x + 0.5, bedAt.y + 1 + 1.2 * scale(), bedAt.z + 0.5); bedAt = null; hud.showName('Your bed is gone'); return null; }
+    return new THREE.Vector3(bedAt.x + 0.5, bedAt.y + 1 + 1.2 * scale(), bedAt.z + 0.5);
+  }
   function tapToDrop() {
     const r = btn.right;
     if (r.trigDown) tapStart = time;
     let go = false;
     if (!r.trig && tapStart >= 0) { go = time - tapStart <= TAP.time && last.right < tapStart && !input.screen; tapStart = -1; }
+    const l = btn.left; if (l.trigDown) tapLeftStart = time;
+    if (!l.trig && tapLeftStart >= 0) { const tap = time - tapLeftStart <= TAP.time && last.left < tapLeftStart && !input.screen; tapLeftStart = -1; if (tap && !panels.isOpen && !worlds.isOpen) { const b = bedTarget('left'); if (b) setBed(b, 'left'); } }
+    if (go && !panels.isOpen && !worlds.isOpen) { const b = bedTarget('right'); if (b) { setBed(b, 'right'); return; } }
     const g = !!(input.screen && input.keys && input.keys.has && input.keys.has('KeyG')); if (g && !gWas) go = true; gWas = g;
     if (!go || panels.isOpen || worlds.isOpen) return;
     const slot = inventory.selected, st = inventory.slots[slot]; if (!st || !(st.count > 0)) return;
     const id = st.id; inventory.remove(slot, 1);
     const S = scale(), f = _b.set(0, 0, -1).applyQuaternion(loco.headRotation); f.y = Math.max(-0.2, f.y); f.normalize();
+    if (id === FARM.EGG) { throwEgg(_a.copy(loco.head).addScaledVector(f, 0.3 * S).addScaledVector(_c.set(0, 1, 0), -0.1 * S), _c.copy(f).multiplyScalar(FARM.eggSpeed * Math.sqrt(S)).add(_d.set(0, FARM.eggUp, 0))); return; }
     _a.copy(loco.head).addScaledVector(f, TAP.ahead * S); _a.y -= 0.25 * S;
     const v = _c.copy(f).multiplyScalar(TAP.speed * Math.sqrt(S)); v.y += TAP.up;
     spawnDrop(id, 1, _a, v, TAP.delay); sound.play('pop', { pos: _a, gain: 0.35, rate: 0.7 });
@@ -561,23 +766,199 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   function dropStack(s) { if (!s) return; _a.set(0, 0, -0.4 * scale()).applyQuaternion(loco.headRotation).add(loco.head); spawnDrop(s.id, s.count, _a, _b.set(0, 1, 0), 1.5); }
   function dropStacks(list) { if (Array.isArray(list)) for (const s of list) dropStack(s); else dropStack(list); }
 
+  // ---- farm animals, farming, eating (update 6)
+  const tillable = (id) => id === B.GRASS || id === B.DIRT;
+  const farmland = () => (B.FARMLAND !== undefined ? B.FARMLAND : 46);
+  const likesAny = (id) => { const an = animalsNow(); return !!(an && id > 0 && ['sheep', 'cow', 'pig', 'chicken', 'rabbit', 'goat'].some((k) => an.likes({ kind: k }, id))); };
+  // the animal the right hand is on (box grown by FARM.animalReach x S), else the one the right controller points at
+  function animalAtHand() {
+    const an = animalsNow(); if (!an) return null; const S = scale();
+    let a = null; try { a = an.at ? an.at(hand.right.tip, FARM.animalReach * S) : null; } catch { a = null; }
+    if (!a && aimRay(_a, _b)) { try { a = an.hitTest(_a, _f.copy(_a).addScaledVector(_b, FARM.animalRay * S), 0.04 * S); } catch { a = null; } }
+    return okHit(a) ? a : null;
+  }
+  function animalOnRay(o, d, dist) { const an = animalsNow(); if (!an) return null; let a = null; try { a = an.hitTest(o, _f.copy(o).addScaledVector(d, dist), 0.02 * scale()); } catch { a = null; } return okHit(a) ? a : null; }
+  function giveInHand(id) { // swaps the held stack's one item for id (a bucket for milk and back), or adds it / drops it
+    const slot = inventory.selected; inventory.remove(slot, 1);
+    if (!inventory.slots[slot]) { inventory.set(slot, { id, count: 1 }); return; }
+    const left = inventory.add(id, 1); if (left > 0) spawnDrop(id, left, hand.right.tip, null, 1);
+  }
+  // Shears on a sheep, a bucket on a cow or goat, an animal's own food on it. -> true when something happened.
+  function useOnAnimal(a, side = 'right') {
+    const an = animalsNow(); if (!an || !a) return false;
+    const id = inventory.selectedId(), use = useOf(id), p = a.pos, S = scale();
+    if (use === 'shears') {
+      if (!an.canShear(a)) { if (a.kind === 'sheep') hud.showName(a.sheared ? 'Its wool is still growing' : 'Too young to shear'); return false; }
+      if (!an.shear(a)) return false;
+      if (input.pulse) input.pulse(side, 0.5, 40); return true;
+    }
+    if (use === 'bucket') {
+      if (!an.canMilk(a)) return false;
+      giveInHand(FARM.MILK_BUCKET); sound.play('milk', { pos: _e.set(p.x, p.y + 0.7, p.z), gain: 0.8 }); if (input.pulse) input.pulse(side, 0.45, 60);
+      hud.showName('Milk Bucket'); return true;
+    }
+    if (an.likes(a, id)) {
+      if (!an.wantsFeed(a, id)) return false;
+      if (!an.feed(a, id)) return false;
+      inventory.remove(inventory.selected, 1); if (input.pulse) input.pulse(side, 0.35, 35); return true;
+    }
+    return false;
+  }
+  // The grass / dirt block a hoe works on: the one the knuckles touch (or rest just above), else the face a short ray hits.
+  function tillTarget(o = null, d = null) {
+    const S = scale(), tip = hand.right.tip, okAt = (x, y, z) => tillable(world.getBlock(x, y, z)) && world.getBlock(x, y + 1, z) === AIR;
+    if (!o) for (const dy of [0, -0.12 * S, -0.26 * S]) { const x = Math.floor(tip.x), y = Math.floor(tip.y + dy), z = Math.floor(tip.z); if (okAt(x, y, z)) return { x, y, z }; }
+    let ro = o, rd = d; if (!ro) { ro = tip; rd = handForward('right', _d); if (aimRay(_c, _b)) rd = _b; }
+    let hit = null; try { hit = world.raycast(ro, rd, o ? STRIKE.reach * S : REACH.placeRay * S); } catch { hit = null; }
+    if (hit && (hit.ny | 0) >= 0 && okAt(hit.x, hit.y, hit.z)) return { x: hit.x, y: hit.y, z: hit.z };
+    return null;
+  }
+  function till(x, y, z, side = 'right') {
+    if (!tillable(world.getBlock(x, y, z)) || world.getBlock(x, y + 1, z) !== AIR) return false;
+    if (!world.setBlock(x, y, z, farmland())) return false;
+    breaker.forget(x, y, z);
+    const top = _e.set(x + 0.5, y + 1, z + 0.5); sound.play('hoe_till', { pos: top, gain: 0.85 }); fx.burst(top, _b.set(0, 1, 0), _col.set(0x7a5536), 6, 1.2);
+    if (input.pulse) input.pulse(side, 0.5, 45);
+    return true;
+  }
+  // Where seeds / a carrot would go: an empty cell over farmland in front of the knuckles, at the fist, or where a short ray
+  // meets farmland.
+  function plantCell(out, o = null, d = null) {
+    const S = scale(), tip = hand.right.tip, fl = farmland();
+    const ok = (x, y, z) => world.getBlock(x, y, z) === AIR && world.getBlock(x, y - 1, z) === fl;
+    if (!o) {
+      handForward('right', _d); placeCell(tip, _d, out, S); if (ok(out.x, out.y, out.z)) return out;
+      for (const dy of [0, 0.15 * S]) { out.x = Math.floor(tip.x); out.y = Math.floor(tip.y + dy); out.z = Math.floor(tip.z); if (ok(out.x, out.y, out.z)) return out; }
+      if (world.getBlock(Math.floor(tip.x), Math.floor(tip.y), Math.floor(tip.z)) === fl) { out.x = Math.floor(tip.x); out.y = Math.floor(tip.y) + 1; out.z = Math.floor(tip.z); if (ok(out.x, out.y, out.z)) return out; }
+    }
+    let ro = o, rd = d; if (!ro) { ro = tip; rd = handForward('right', _d); if (aimRay(_c, _b)) rd = _b; }
+    let hit = null; try { hit = world.raycast(ro, rd, o ? STRIKE.reach * S : REACH.placeRay * S); } catch { hit = null; }
+    if (hit && hit.id === fl && ok(hit.x, hit.y + 1, hit.z)) { out.x = hit.x; out.y = hit.y + 1; out.z = hit.z; return out; }
+    if (hit && CROSS[hit.id] === 0 && hit.id !== fl) return null;
+    return null;
+  }
+  function plant(x, y, z, itemId = inventory.selectedId(), side = 'right') {
+    const crop = plantOf(itemId); if (!crop) return false;
+    if (world.getBlock(x, y, z) !== AIR || world.getBlock(x, y - 1, z) !== farmland()) return false;
+    if (!world.setBlock(x, y, z, crop)) return false;
+    if (inventory.selectedId() === itemId) inventory.remove(inventory.selected, 1); else { const i = inventory.slots.findIndex((q) => q && q.id === itemId); if (i >= 0) inventory.remove(i, 1); }
+    sound.play('plant', { pos: _e.set(x + 0.5, y + 0.2, z + 0.5), gain: 0.8 }); if (input.pulse) input.pulse(side, 0.4, 30);
+    return true;
+  }
+  const plantGhost = { x: 0, y: 0, z: 0 };
+  let gripUsed = false;
+  // VR: the right grip with a hoe, seeds / carrot, shears, a bucket or an animal's food. -> true when the held item is one of
+  // those (then ordinary placing is skipped this frame).
+  function farmFrame(dt) {
+    const id = inventory.selectedId(), hoe = isHoe(id), crop = plantOf(id), use = useOf(id), feedy = likesAny(id);
+    if (!hoe && !crop && use !== 'shears' && use !== 'bucket' && !feedy) return false;
+    const a = (use === 'shears' || use === 'bucket' || feedy) ? animalAtHand() : null;
+    if (!a && isBlockItem(id)) return false; // a Sun Bloom away from rabbits is placed like any block
+    fx.hideGhost(); fx.hideOutline();
+    if (btn.right.gripDown) placeBuf = REACH.placeBuffer;
+    if (a) { if (placeBuf > 0 && useOnAnimal(a)) placeBuf = 0; }
+    else if (hoe) { const t = tillTarget(); if (t) fx.showOutline(t.x, t.y, t.z); if (placeBuf > 0 && t && till(t.x, t.y, t.z)) placeBuf = 0; }
+    else if (crop) { const c = plantCell(plantGhost); if (c) fx.showGhost(c.x, c.y, c.z); if (placeBuf > 0 && c && plant(c.x, c.y, c.z, id)) placeBuf = 0; }
+    if (placeBuf > 0) placeBuf -= dt;
+    return true;
+  }
+  // Laptop: right mouse with those items on what the view ray points at. -> true when it did something.
+  function laptopFarm(o, d) {
+    const id = inventory.selectedId(), S = scale(), use = useOf(id);
+    if (use === 'shears' || use === 'bucket' || likesAny(id)) { const a = animalOnRay(o, d, FIGHT.reach * S); if (a) return useOnAnimal(a); }
+    if (isHoe(id)) { const t = tillTarget(o, d); return !!(t && till(t.x, t.y, t.z)); }
+    if (plantOf(id)) { const c = plantCell(plantGhost, o, d); return !!(c && plant(c.x, c.y, c.z, id)); }
+    return false;
+  }
+
+  // Eating: the food (or the milk) held at your mouth for EAT.time: munching and crumbs, then its points. Laptop: hold the
+  // right mouse button. Full? Food waits (milk can always be drunk).
+  const eat = { t: 0, away: 0, munchT: 0, crumbT: 0, id: 0, fullSaid: false, at: new THREE.Vector3() };
+  function mouth(out) { const S = scale(); out.set(0, -0.07 * S, -0.06 * S).applyQuaternion(loco.headRotation || _q.identity()).add(loco.head); return out; }
+  function foodColour(id, out) { const it = ITEMS[id], c = it && it.colours; return out.set((c && (c.a || c.o || Object.values(c)[0])) || '#d9a04e'); }
+  function nearMouth() {
+    const S = scale(); if (!loco.head) return false;
+    let p = hand.right.tip; if (heldMesh) { heldMesh.updateWorldMatrix(true, false); p = heldMesh.getWorldPosition(_s); }
+    return p.distanceTo(loco.head) < EAT.mouth * S && p.y < loco.head.y + EAT.below * S;
+  }
+  function eatFrame(dt, laptopHeld) {
+    const id = inventory.selectedId(), f = foodOf(id), drink = isDrink(id);
+    if ((!f && !drink) || id !== eat.id) { eat.id = id; eat.t = 0; eat.fullSaid = false; if (!f && !drink) return false; }
+    const at = input.screen ? laptopHeld : nearMouth();
+    if (!at) { eat.away += dt; if (eat.away > EAT.grace) { eat.t = 0; eat.fullSaid = false; } return false; }
+    eat.away = 0;
+    if (f && !drink && !hunger.canEat) { if (!eat.fullSaid) { eat.fullSaid = true; hud.showName("You're full"); } eat.t = 0; return false; }
+    eat.t += dt; const S = scale(), m = mouth(eat.at);
+    eat.munchT -= dt; if (eat.munchT <= 0) { eat.munchT = EAT.munchEvery; sound.play(drink ? 'drink_gulp' : 'eat_munch', { pos: m, gain: 0.7 }); if (input.pulse) input.pulse('right', 0.12, 18); }
+    eat.crumbT -= dt; if (eat.crumbT <= 0 && !drink) { eat.crumbT = EAT.crumbEvery; fx.burst(m.addScaledVector(_b.set(0, 0, -1).applyQuaternion(loco.headRotation || _q.identity()), 0.05 * S), null, foodColour(id, _col), 2, 0.7); }
+    if (eat.t < EAT.time) return true;
+    eat.t = 0; eat.munchT = 0;
+    if (drink) { hunger.cure(); giveInHand(FARM.BUCKET); sound.play('drink_gulp', { pos: mouth(eat.at), gain: 0.8 }); hud.showName('Refreshing'); }
+    else { inventory.remove(inventory.selected, 1); hunger.eat(f.food, f.sat, f.queasy || 0); sound.play('burp', { pos: mouth(eat.at), gain: 0.5 }); if (hunger.queasy && f.queasy) hud.showName('Your belly feels queasy'); }
+    if (input.pulse) input.pulse('right', 0.5, 50);
+    return true;
+  }
+  // Exhaustion from moving (metres of your own stride: world metres / S), faster when sprinting or swimming.
+  const lastHead = new THREE.Vector3(); let haveHead = false;
+  function moveHunger(dt) {
+    const h = loco.head; if (!h || !(dt > 0)) return; const S = scale();
+    if (!haveHead) { lastHead.copy(h); haveHead = true; return; }
+    const dx = h.x - lastHead.x, dz = h.z - lastHead.z, d = Math.hypot(dx, dz); lastHead.copy(h);
+    if (d > HUNGER.teleport * S || !(d > 0)) return;
+    const m = d / S, speed = m / dt, rate = loco.inWater ? HUNGER.swim : speed > HUNGER.sprintSpeed ? HUNGER.sprint : HUNGER.move;
+    hunger.exhaust(m * rate);
+  }
+
+  // Thrown eggs: fly, break on what they hit (a block, a monster, an animal) and now and then hatch a chick there.
+  const eggs = [];
+  function throwEgg(pos, vel) {
+    const mesh = makeItemMesh(FARM.EGG, atlas); mesh.scale.setScalar(scale() * 0.8); if (scene) scene.add(mesh); mesh.position.copy(pos);
+    const e = { p: pos.clone(), v: vel.clone(), age: 0, mesh }; eggs.push(e); sound.play('pop', { pos, gain: 0.3, rate: 0.8 }); return e;
+  }
+  function eggFrame(dt) {
+    for (let i = eggs.length - 1; i >= 0; i--) {
+      const e = eggs[i]; e.age += dt; e.v.y -= 20 * dt;
+      const from = _a.copy(e.p), to = _b.copy(e.p).addScaledVector(e.v, dt), len = from.distanceTo(to);
+      let stop = null, n = Math.max(1, Math.ceil(len / 0.1));
+      for (let k = 1; k <= n && !stop; k++) { _c.lerpVectors(from, to, k / n); if (SOLID[world.getBlock(Math.floor(_c.x), Math.floor(_c.y), Math.floor(_c.z))]) stop = _d.lerpVectors(from, to, (k - 1) / n); }
+      if (!stop && len > 0 && mobAlong(from, to, 0.05)) stop = _d.copy(to);
+      if (stop || e.age > FARM.eggLife) { splat(e, stop || to); eggs.splice(i, 1); continue; }
+      e.p.copy(to); e.mesh.position.copy(to); e.mesh.rotation.x += dt * 9;
+    }
+  }
+  function splat(e, at) {
+    if (e.mesh.parent) e.mesh.parent.remove(e.mesh);
+    sound.play('egg_splat', { pos: at, gain: 0.7 }); fx.burst(at, null, _col.set(0xf6f0dc), 4, 1.2); fx.burst(at, null, _col.set(0xf0b83c), 2, 1);
+    if (Math.random() < FARM.hatch) { const an = animalsNow(); if (an && an.hatch) { try { an.hatch(new THREE.Vector3(at.x, Math.floor(at.y + 0.02), at.z), Math.random() < FARM.hatchFour ? 4 : 1); } catch (err) { console.warn('hatch', err); } } }
+  }
+
   function update(dt) {
     if (disposed || !(dt > 0)) return; time += dt; if (!loaded) load();
-    readButtons(); trackHands(dt); tapToDrop();
+    readButtons(); trackHands(dt);
+    healthFrame(dt);
+    const dead = health.dead;
+    if (!dead) { tapToDrop(); fight(); moveHunger(dt); } else haveHead = false;
+    if (!btn.right.grip) gripUsed = false;
     const screen = !!input.screen, S = scale();
     if (typeof (input.right || {}).bDown === 'boolean') tabPressed = false; // the input maps Tab to B itself
     // MENU opens the worlds board. Some inputs also report Y as MENU: a Y press (left B) is the pack's button, not MENU.
     const menu = typeof input.menuPressed === 'boolean' ? input.menuPressed : menuKey; menuKey = false; // laptop M: ScreenInput's own, else ours
-    if (btn.right.bDown || tabPressed) inventoryButton('right'); else if (btn.left.bDown) inventoryButton('left');
+    if (dead) { /* DEFEATED: no boards, no digging or placing until you are back */ }
+    else if (btn.right.bDown || tabPressed) inventoryButton('right'); else if (btn.left.bDown) inventoryButton('left');
     else if (menu) worldsButton();
     tabPressed = false;
-    hotbar();
-    if (worlds.isOpen) worldsFrame();
+    if (!dead) hotbar();
+    if (dead) { fx.hideGhost(); fx.hideOutline(); }
+    else if (worlds.isOpen) worldsFrame();
     else if (panels.isOpen) panelFrame();
     else {
       touchPlants();
-      if (screen) laptop(dt); else { fx.hideOutline(); toolSweep(dt); vrPlacing(dt); }
+      if (screen) laptop(dt); else { fx.hideOutline(); toolSweep(dt); if (!farmFrame(dt)) vrPlacing(dt); }
+      eatFrame(dt, screen && btn.right.grip && !gripUsed);
     }
+    if (dead || panels.isOpen || worlds.isOpen) { eat.t = 0; }
+    eggFrame(dt);
+    { const an = animalsNow(); if (an && an.setHeld) { try { an.setHeld(dead ? 0 : inventory.selectedId()); } catch { /* optional */ } } }
     water(dt);
     if (ownStations && stations && stations.update) { try { stations.update(dt); } catch (e) { console.warn('stations.update', e); } }
     breaker.update(dt);
@@ -585,7 +966,7 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     fx.showCracks(cracks); fx.update(dt);
     // magnet: head and both hands pull drops in; a closed grip reaches further (grab)
     targets[0].r = REACH.magnet * S; targets[1].r = (btn.left.grip ? REACH.grab : REACH.magnet) * S; targets[2].r = (btn.right.grip && !isBlockItem(inventory.selectedId()) ? REACH.grab : REACH.magnet) * S;
-    drops.scale = S; drops.fullNear = false; drops.update(dt, targets);
+    drops.scale = S; drops.fullNear = false; drops.update(dt, dead ? null : targets);
     fullT -= dt; if (drops.fullNear && fullT <= 0) { fullT = 6; hud.showName('Pack is full'); }
     syncHeld(dt);
     try { if (hands && hands.hold) hands.hold('right', heldId > 0 ? 0.85 : 0); } catch { /* optional */ }
@@ -607,21 +988,39 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     const fam = surface && surface.type ? surface.type : 'stone', S = scale();
     if (fam === 'water') { if (speed > WATER_SOUND.entrySpeed * S) waterSound(side, 'splash', speed, point); return; } // the hand went into water
     sound.play('slap_' + fam, { pos: point, gain: Math.max(0.12, Math.min(1, speed / (3.2 * S))) });
-    if (panels.isOpen || worlds.isOpen || input.screen || !btn[side] || !btn[side].trig || !(speed >= STRIKE.minSpeed * S)) return;
+    if (health.dead || panels.isOpen || worlds.isOpen || input.screen || !btn[side]) return;
+    // the fist went through a monster on its way here: hit the monster (when fast enough), never the block behind it
+    if (anyTargets()) {
+      const h = hand[side], from = h.has ? h.tip : point, near = mobAlong(from, point, FIGHT.radius * S * 2); // a wider guard: no digging
+      if (near) { const mob = mobAlong(from, point, FIGHT.radius * S); if (mob && speed >= FIGHT.minSpeed * S) hitMob(side, mob, fistDamage(side === 'right' ? inventory.selectedId() : 0, speed, S), mobDir(_f.subVectors(point, from), _g), point); return; }
+    }
+    if (time - mobHitAt[side] < FIGHT.cooldown) return;
+    if (!btn[side].trig || !(speed >= STRIKE.minSpeed * S)) return;
     if (!touchedBlock(world, point, normal, surface && typeof surface.id === 'number' ? surface.id : null, cell, S)) return;
     strike(side, cell.x, cell.y, cell.z, swingStrength(speed, S), side === 'right' ? inventory.selectedId() : 0, point, normal);
   }
 
   function invJSON() { const m = panels.model; return inventory.toJSON(m ? m.gridStacks() : null); }
-  function save() {
+  // head: where to save you (respawn passes the spawn point before main has moved you there).
+  function save({ head = null } = {}) {
     if (!loaded || disposed) return false;
-    const h = loco.head; if (!(h && Number.isFinite(h.x + h.y + h.z))) return false;
-    return savePlayer(store, saveName(), { head: [h.x, h.y, h.z], yaw: yawOf(loco.headRotation, _c), inv: invJSON(), selected: inventory.selected });
+    const h = head || loco.head; if (!(h && Number.isFinite(h.x + h.y + h.z))) return false;
+    return savePlayer(store, saveName(), { head: [h.x, h.y, h.z], yaw: yawOf(loco.headRotation, _c), inv: invJSON(), selected: inventory.selected, hp: health.hp, dead: health.dead, bed: bedAt ? [bedAt.x, bedAt.y, bedAt.z] : null, hunger: hunger.toJSON() });
   }
+  // A save made while DEFEATED (or with no health left) comes back at full health at the world's spawn: { respawned: true }.
   function load() {
     loaded = true; const p = loadPlayer(store, saveName()); if (!p) return null;
     if (p.inv) inventory.fromJSON(p.inv); if (Number.isInteger(p.selected)) inventory.setSelected(p.selected);
     if (inventory.cursor) { const left = inventory.returnCursor(); if (left) inventory.cursor = left; }
+    bedAt = Array.isArray(p.bed) && p.bed.length === 3 && p.bed.every(Number.isInteger) ? { x: p.bed[0], y: p.bed[1], z: p.bed[2] } : null;
+    if (p.hunger) hunger.fromJSON(p.hunger); // older saves have no hunger: full
+    if (p.dead || (typeof p.hp === 'number' && !(p.hp > 0))) {
+      health.revive(); hunger.reset(); hud.hideNotice();
+      let sp = bedAt ? new THREE.Vector3(bedAt.x + 0.5, bedAt.y + 1 + 1.2 * scale(), bedAt.z + 0.5) : null; if (!sp) { try { sp = world.spawnPoint ? world.spawnPoint() : null; } catch { sp = null; } }
+      if (sp && Number.isFinite(sp.x + sp.y + sp.z)) return { head: sp.clone(), yaw: 0, respawned: true };
+      return null;
+    }
+    if (typeof p.hp === 'number') health.fromJSON(p); // older saves have no health: full
     if (Array.isArray(p.head) && p.head.length === 3 && p.head.every(Number.isFinite)) return { head: new THREE.Vector3(p.head[0], p.head[1], p.head[2]), yaw: num(p.yaw) };
     return null;
   }
@@ -643,7 +1042,9 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     if (heldMesh) { if (heldMesh.parent) heldMesh.parent.remove(heldMesh); heldMesh = null; } heldId = -1;
     try { if (hands && hands.hold) hands.hold('right', 0); } catch { /* optional */ }
     if (fallbackAnchor) { if (fallbackAnchor.parent) fallbackAnchor.parent.remove(fallbackAnchor); fallbackAnchor = null; }
-    drops.dispose(); fx.dispose(); hud.dispose(); panels.dispose(); worlds.dispose();
+    for (const e of eggs) if (e.mesh.parent) e.mesh.parent.remove(e.mesh); eggs.length = 0;
+    hunger.onChange.clear();
+    drops.dispose(); fx.dispose(); hud.dispose(); panels.dispose(); worlds.dispose(); hurtFx.dispose(); health.onChange.clear();
     inventory.onChange.clear();
   }
 
@@ -654,6 +1055,15 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     get stations() { return stations; }, get recipes() { return recipes; },
     give(id, n = 1) { return inventory.add(id, n); }, // for tests and the debug console (window.__dig.gameplay.give)
     strike, placeAt, inventoryButton, openStation, findStation,
+    // update 5: health and fighting
+    hurt, get health() { return health; }, get dead() { return health.dead; }, hurtFx, respawn, fight, hitMob,
+    get bed() { return bedAt; }, setBed, bedSpawn, get onRespawn() { return respawnCb; }, set onRespawn(fn) { respawnCb = typeof fn === 'function' ? fn : null; },
+    get mobs() { return mobsNow(); }, set mobs(m) { mobsRef = m || null; },
+    // update 6: animals, hunger, eating, farming
+    get animals() { return animalsNow(); }, set animals(a) { animalsRef = a || null; },
+    get hunger() { return hunger; }, get eating() { return eat.t; }, eatFrame, useOnAnimal, till, plant, tillTarget, plantCell: (o, d) => plantCell({ x: 0, y: 0, z: 0 }, o, d), throwEgg, get eggs() { return eggs; },
+    dropItem(id, count = 1, pos = null) { if (!pos) return null; return spawnDrop(id, count, pos, null, 0.5); }, // mobs.js onDrop
+    get lastMobHit() { return lastMobHit; },
     canPlace: (x, y, z, id) => canPlace(world, x, y, z, placedId(id ?? inventory.selectedId(), x, z, loco.head), loco.head, bodyFor(scale())),
     closePanel() { if (panels.isOpen) dropStacks(panels.close()); if (worlds.isOpen) worlds.hide(); },
     get panelOpen() { return panels.isOpen; },

@@ -3,7 +3,7 @@
 // Cubes and plant cards are drawn as two InstancedMeshes (2 draw calls however many drops), tools as their own meshes.
 import * as THREE from 'three';
 import { SOLID, CROSS, BLOCKS } from './blocks.js';
-import { itemInfo, maxStack, makeItemMesh, isTool, isBlockItem, itemBase } from './items.js';
+import { itemInfo, maxStack, makeItemMesh, isTool, isBlockItem, itemBase, isFlat } from './items.js';
 
 export const DROP = { half: 0.125, gravity: 20, maxFall: 40, life: 300, pickupDelay: 0.35, cap: 120, magnet: 1.0, mergeDist: 0.7, catchDist: 0.22, claimWait: 2.5 };
 
@@ -186,7 +186,7 @@ export function createDrops({ scene = null, world, inventory, audio = null, atla
         if (d.mesh.userData.flat) { d.mesh.position.y += 0.02 - DROP.half; d.mesh.quaternion.copy(_q).multiply(FLAT); } else { d.mesh.quaternion.copy(_q); d.mesh.scale.setScalar(d.count > 1 ? 1.12 : 1); }
         continue;
       }
-      const cross = CROSS[d.id] === 1, tgt = cross ? cards : cubes, k = cross ? nx++ : nc++;
+      const cross = isFlat(d.id), tgt = cross ? cards : cubes, k = cross ? nx++ : nc++;
       // a stack of several shows as a slightly bigger item
       _s.setScalar(d.count > 1 ? (d.count > 16 ? 1.18 : 1.08) : 1); _m.compose(_pos, _q, _s); tgt.mesh.setMatrixAt(k, _m);
       _col.setScalar(d.light); tgt.mesh.setColorAt(k, _col);

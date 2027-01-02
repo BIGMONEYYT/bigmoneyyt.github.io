@@ -1,15 +1,16 @@
 // BLOCKBOUND water surface material: flat mesh (surface 2/16 below the block top), the waves live in the fragment shader:
 // a few travelling sine ripples bend the normal, fresnel mixes in the sky colour, a tight highlight glints toward the sun.
-// Vertex attribute aLight = sqrt(sky light) from the mesher, so water in caves stays dark.
+// Vertex attribute aLight = sqrt(sky light) from the mesher, so water in caves stays dark; aBlk = sqrt(block light)
+// (torches, update 6): the water takes whichever is brighter, daylight or warm firelight.
 import * as THREE from 'three';
 
 const VERT = `#include <common>
 #include <fog_pars_vertex>
-attribute float aLight;
-varying vec3 vW; varying vec3 vN; varying float vL;
+attribute float aLight; attribute float aBlk;
+varying vec3 vW; varying vec3 vN; varying float vL; varying float vB;
 void main(){
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  vW = wp.xyz; vN = normal; vL = aLight * aLight;
+  vW = wp.xyz; vN = normal; vL = aLight * aLight; vB = aBlk * aBlk;
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -17,7 +18,7 @@ void main(){
 const FRAG = `#include <common>
 #include <fog_pars_fragment>
 uniform float uTime; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uDeep; uniform vec3 uAmbient;
-varying vec3 vW; varying vec3 vN; varying float vL;
+varying vec3 vW; varying vec3 vN; varying float vL; varying float vB;
 vec2 ripple(vec2 p, vec2 d, float f, float s, float a){ return d * (cos(dot(p, d) * f + uTime * s) * f * a); }
 void main(){
   vec3 n = normalize(vN);
@@ -44,6 +45,7 @@ void main(){
   vec3 col = mix(body, sky, fres * (1.0 - below * 0.7)) * vL;
   float glint = pow(max(dot(R, uSunDir), 0.0), 220.0) * 4.0 + pow(max(dot(R, uSunDir), 0.0), 24.0) * 0.12;
   col += uSunCol * glint * vL * sunUp * (1.0 - below);
+  col = max(col, (uDeep * 1.8 + vec3(0.08, 0.1, 0.12)) * vec3(1.0, 0.8, 0.56) * vB);
   float alpha = mix(0.68, 0.94, fres) + glint * 0.2;
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
   #include <tonemapping_fragment>

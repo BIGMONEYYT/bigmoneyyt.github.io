@@ -2,9 +2,13 @@
 // the wrist to read it) and a name pop-up over it. Laptop: a 9-slot strip at the bottom of the view and a crosshair.
 // The pack, bench, chest and furnace boards are panels.js (they share the paper, slot and icon drawing below).
 // Boards are only repainted when the inventory or the selection changes. Sized by loco.scale (the player is S times big).
+// Update 5: a row of 10 hearts (health.js draws them) above the wrist hotbar and above the laptop strip, and a big
+// notice in front of the eyes ('DEFEATED', back in 3…).
+// Update 6: a row of 10 food icons (hunger, health.js draws them) just above the hearts, on the wrist and on the laptop.
 import * as THREE from 'three';
 import { HOTBAR } from './inventory.js';
 import { drawItemIcon, itemInfo } from './items.js';
+import { drawHearts, HEALTH, drawFoods, HUNGER } from './health.js';
 
 export const INK = '#1d1a16', PAPER = '#efe3c6', MOSS = '#5f8f3a', EMBER = '#d2572b', SKY = '#7fb6e6', GOLD = '#e7b43c';
 export const FONT = '"Trebuchet MS",Verdana,sans-serif';
@@ -48,14 +52,23 @@ export function createHud({ camera, scene, inventory, loco, atlas = null, audio 
   const root = new THREE.Group(); root.name = 'hud'; if (scene) scene.add(root);
   const wrist = board(384, 384, 0.105), pop = board(512, 96, 0.16), strip = board(1120, 150, 0.5), popScreen = board(512, 96, 0.26);
   root.add(wrist.mesh);
-  wrist.mesh.add(pop.mesh); pop.mesh.position.set(0, 0.078, 0.001);
+  wrist.mesh.add(pop.mesh); pop.mesh.position.set(0, 0.109, 0.001);
+  // hearts: above the wrist board, and above the laptop strip
+  const hearts = board(384, 56, 0.105), heartsScreen = board(512, 64, 0.22), notice = board(768, 256, 0.6, { order: 103 });
+  wrist.mesh.add(hearts.mesh); hearts.mesh.position.set(0, 0.062, 0.001);
+  // food (update 6): a row just above the hearts
+  const foodB = board(384, 56, 0.105), foodScreen = board(512, 64, 0.22);
+  wrist.mesh.add(foodB.mesh); foodB.mesh.position.set(0, 0.0778, 0.001);
+  let food = -1, foodMax = HUNGER.max, foodQueasy = false, foodGlow = false, foodGlowT = 0;
+  let hp = -1, hpMax = HEALTH.max, hpGlow = false, glowT = 0, lowT = 0, noticeKey = '';
   // the world line ('CODE K7QP · 3 players') under the wrist hotbar, and at the top of the laptop view
   const tag = board(512, 72, 0.105), tagScreen = board(512, 72, 0.2);
   wrist.mesh.add(tag.mesh); tag.mesh.position.set(0, -0.0675, 0.001);
   const cross = new THREE.Mesh(new THREE.RingGeometry(0.0032, 0.0052, 20), new THREE.MeshBasicMaterial({ color: 0xefe3c6, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
   cross.renderOrder = 97; cross.position.set(0, 0, -0.5); cross.visible = false;
-  if (camera) { camera.add(strip.mesh); camera.add(popScreen.mesh); camera.add(cross); camera.add(tagScreen.mesh); }
-  strip.mesh.position.set(0, -0.335, -0.5); popScreen.mesh.position.set(0, -0.27, -0.5); tagScreen.mesh.position.set(0, 0.33, -0.5);
+  if (camera) { camera.add(strip.mesh); camera.add(popScreen.mesh); camera.add(cross); camera.add(tagScreen.mesh); camera.add(heartsScreen.mesh); camera.add(notice.mesh); camera.add(foodScreen.mesh); }
+  strip.mesh.position.set(0, -0.335, -0.5); popScreen.mesh.position.set(0, -0.205, -0.5); foodScreen.mesh.position.set(0, -0.2565, -0.5); tagScreen.mesh.position.set(0, 0.33, -0.5);
+  heartsScreen.mesh.position.set(0, -0.285, -0.5); notice.mesh.position.set(0, 0.02, -0.9);
   let status = '';
 
   let dirty = true, popT = 0, screen = false, hideCross = false;
@@ -106,22 +119,64 @@ export function createHud({ camera, scene, inventory, loco, atlas = null, audio 
   function setStatus(text) { text = text ? String(text) : ''; if (text === status) return; status = text; drawTag(tag, text); drawTag(tagScreen, text); }
   function dispose() {
     if (scene) scene.remove(root); root.remove(wrist.mesh);
-    if (camera) { camera.remove(strip.mesh); camera.remove(popScreen.mesh); camera.remove(cross); camera.remove(tagScreen.mesh); }
-    for (const b of [wrist, pop, strip, popScreen, tag, tagScreen]) { b.mesh.geometry.dispose(); b.mesh.material.dispose(); if (b.tex) b.tex.dispose(); }
+    if (camera) { camera.remove(strip.mesh); camera.remove(popScreen.mesh); camera.remove(cross); camera.remove(tagScreen.mesh); camera.remove(heartsScreen.mesh); camera.remove(notice.mesh); camera.remove(foodScreen.mesh); }
+    for (const b of [wrist, pop, strip, popScreen, tag, tagScreen, hearts, heartsScreen, notice, foodB, foodScreen]) { b.mesh.geometry.dispose(); b.mesh.material.dispose(); if (b.tex) b.tex.dispose(); }
     cross.geometry.dispose(); cross.material.dispose();
   }
+
+  // Health: redrawn only when the number (or the gold 'just changed' rim) changes.
+  function drawHeartsBoard(b) {
+    const g = b.g; if (!g) return; g.clearRect(0, 0, b.c.width, b.c.height);
+    rr(g, 2, 2, b.c.width - 4, b.c.height - 4, (b.c.height - 4) / 2); g.fillStyle = 'rgba(239,227,198,.78)'; g.fill(); g.lineWidth = 3; g.strokeStyle = 'rgba(29,26,22,.7)'; g.stroke();
+    drawHearts(g, 10, 5, b.c.width - 20, b.c.height - 10, Math.max(0, hp), hpMax, { glow: hpGlow }); b.tex.needsUpdate = true;
+  }
+  function setHealth(value, max = HEALTH.max, { glow = false } = {}) {
+    value = Math.max(0, Math.round(+value || 0)); max = max > 0 ? max : HEALTH.max;
+    if (glow) glowT = 0.35;
+    const g = glowT > 0; if (value === hp && max === hpMax && g === hpGlow) return false;
+    hp = value; hpMax = max; hpGlow = g; drawHeartsBoard(hearts); drawHeartsBoard(heartsScreen); return true;
+  }
+  // Hunger (update 6): redrawn when the number, the queasy tint or the gold rim changes.
+  function drawFoodBoard(b, shake = 0) {
+    const g = b.g; if (!g) return; g.clearRect(0, 0, b.c.width, b.c.height);
+    rr(g, 2, 2, b.c.width - 4, b.c.height - 4, (b.c.height - 4) / 2); g.fillStyle = 'rgba(239,227,198,.78)'; g.fill(); g.lineWidth = 3; g.strokeStyle = 'rgba(29,26,22,.7)'; g.stroke();
+    drawFoods(g, 10, 5, b.c.width - 20, b.c.height - 10, Math.max(0, food), foodMax, { queasy: foodQueasy, glow: foodGlow, shake }); b.tex.needsUpdate = true;
+  }
+  function setFood(value, max = HUNGER.max, { queasy = false, glow = false } = {}) {
+    value = Math.max(0, Math.round(+value || 0)); max = max > 0 ? max : HUNGER.max;
+    if (glow) foodGlowT = 0.35;
+    const gl = foodGlowT > 0; if (value === food && max === foodMax && !!queasy === foodQueasy && gl === foodGlow) return false;
+    food = value; foodMax = max; foodQueasy = !!queasy; foodGlow = gl; drawFoodBoard(foodB); drawFoodBoard(foodScreen); return true;
+  }
+  // A big notice in front of the eyes (both in VR and on the laptop): a title and a smaller line under it.
+  function showNotice(title, sub = '') {
+    const key = title + '|' + sub; notice.mesh.visible = true; if (key === noticeKey) return; noticeKey = key;
+    const g = notice.g; if (!g) return; g.clearRect(0, 0, 768, 256);
+    rr(g, 10, 10, 748, 236, 48); g.fillStyle = 'rgba(58,16,10,.9)'; g.fill(); g.lineWidth = 8; g.strokeStyle = EMBER; g.stroke();
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = PAPER; g.font = `900 104px ${FONT}`; g.fillText(title, 384, sub ? 104 : 128);
+    if (sub) { g.font = `800 44px ${FONT}`; g.fillStyle = GOLD; g.fillText(sub, 384, 196); }
+    notice.tex.needsUpdate = true;
+  }
+  function hideNotice() { notice.mesh.visible = false; noticeKey = ''; }
 
   function showName(text) { if (!text) return; drawPop(pop, text); drawPop(popScreen, text); popT = 1.6; }
 
   return {
-    root, showName, setStatus, dispose,
+    root, showName, setStatus, dispose, setHealth, showNotice, hideNotice, setFood,
+    get health() { return hp; }, get food() { return food; }, get foodQueasy() { return foodQueasy; }, get noticeShown() { return notice.mesh.visible; }, get noticeText() { return noticeKey; },
     get status() { return status; },
     markDirty() { dirty = true; },
     set crosshairHidden(v) { hideCross = !!v; },
-    boards: { wrist, strip, pop, popScreen, cross, tag, tagScreen },
+    boards: { wrist, strip, pop, popScreen, cross, tag, tagScreen, hearts, heartsScreen, notice, food: foodB, foodScreen },
     update(dt, isScreen) {
       if (isScreen !== screen) { screen = isScreen; dirty = true; }
       if (dirty) { dirty = false; drawWrist(); drawStrip(); }
+      if (glowT > 0) { glowT -= dt; if (glowT <= 0) setHealth(hp, hpMax); }
+      const showHp = hp >= 0; hearts.mesh.visible = showHp; heartsScreen.mesh.visible = screen && showHp;
+      if (foodGlowT > 0) { foodGlowT -= dt; if (foodGlowT <= 0) setFood(food, foodMax, { queasy: foodQueasy }); }
+      const showFood = food >= 0; foodB.mesh.visible = showFood; foodScreen.mesh.visible = screen && showFood;
+      { const low = food >= 0 && food <= 6 ? 1 + 0.035 * Math.sin(lowT * 5.5) : 1; foodB.mesh.scale.setScalar(low); foodScreen.mesh.scale.setScalar(low); }
+      lowT += dt; const pulse = hp > 0 && hp <= 4 ? 1 + 0.045 * Math.sin(lowT * 7) : 1; hearts.mesh.scale.setScalar(pulse); heartsScreen.mesh.scale.setScalar(pulse);
       strip.mesh.visible = screen; cross.visible = screen && !hideCross; tag.mesh.visible = !!status; tagScreen.mesh.visible = screen && !!status;
       if (screen) wrist.mesh.visible = false; else placeWrist();
       if (popT > 0) { popT -= dt; pop.mesh.visible = !screen && popT > 0; popScreen.mesh.visible = screen && popT > 0; const a = Math.min(1, popT * 3); pop.mesh.material.opacity = a; popScreen.mesh.material.opacity = a; }

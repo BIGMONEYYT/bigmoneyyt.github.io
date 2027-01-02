@@ -359,3 +359,74 @@ Cheap: SkinnedMesh or bone hierarchy, 1-2 draw calls per mob, up to 20 mobs at 7
   axe 3/4/5/7, pick/shovel 2/3/3/4; cooldown 0.35 s per hand; knockback along the swing; haptics. Laptop: left click on a
   mob in the view ray (4 m) hits it.
 - Sounds (audio.js): the mob sound names above, plus 'player_hurt', 'player_die', all procedural and original.
+
+# UPDATE 6 (Jan 2): standard recipes, farm animals, food and hunger
+Release folder r/6 (copy of r/5). Edit ONLY r/6. Player's words: "I want the recipes to be the exact same, so if the bed
+recipe in Minecraft has wool, you need to add sheep... cows... chickens... a ton of animals... Do not make your own crafting
+recipes." Recipes, smelting, drops and food values follow the standard genre (Minecraft) rules EXACTLY: those are game
+mechanics. Art, models, textures and sounds stay our own. Item names: plain generic words (Wool, String, Leather...).
+Our existing renames: Iron Bar -> 'Iron Ingot', Gold Bar -> 'Gold Ingot', Rotten Scrap -> 'Rotten Flesh' (same id 280),
+Blade -> 'Sword' (tool kind key stays 'blade'). Glint = our diamond-tier material (recipes use it where diamond goes).
+
+## New blocks (ids reserved in r/6/js/blocks.js; A defines them fully there)
+45 WOOL (white), 46 FARMLAND, 47..54 WHEAT_0..7 (crop stages), 55..58 CARROTS_0..3, 59 TORCH.
+
+## New items (C adds to items.js with our own icons/meshes)
+281 STRING, 282 FEATHER, 283 LEATHER, 284 FLINT, 285 EGG, 286 SEEDS, 287 WHEAT, 288 CARROT, 289 BREAD,
+290 RAW_BEEF, 291 STEAK, 292 RAW_PORK, 293 COOKED_PORK, 294 RAW_CHICKEN, 295 COOKED_CHICKEN, 296 RAW_MUTTON,
+297 COOKED_MUTTON, 298 RAW_RABBIT, 299 COOKED_RABBIT, 300 RABBIT_HIDE, 301 BUCKET, 302 MILK_BUCKET, 303 SHEARS,
+304 BOW, 305 BOWL, 306..309 HOE (wood, stone, iron, glint). Eggs and snowballs stack 16, buckets 16 (milk 1), tools 1.
+
+## Recipes (A: recipes.js) — exactly these, shaped ones mirror where the standard game mirrors them
+planks x4 <- any log; sticks x4 <- 2 planks vertical; crafting table <- 2x2 planks; chest <- 8 planks ring; furnace <-
+8 cobble ring (cobble or basalt, like cobblestone/cobbled deepslate; not mossy); pick MMM/.S./.S.; axe MM/MS/.S; shovel
+M/S/S; sword M/M/S; hoe MM/.S/.S (wood=planks, stone=cobble|basalt, iron=iron ingot, glint=glint gem); torch x4 <- coal or
+charcoal over stick; bed <- 3 wool over 3 planks; wool <- 2x2 string; bow <- .SX/S.X/.SX (S stick, X string); arrow x4 <-
+flint/stick/feather; bucket <- I.I/.I.; shears <- .I/I.; bowl x4 <- P.P/.P.; bread <- 3 wheat in a row; sandstone <- 2x2
+sand. Remove every recipe that isn't on this list (the flower bed goes).
+Smelting: cobble->stone, sand->glass, iron ore->iron ingot, gold ore->gold ingot, log->charcoal, raw beef/pork/chicken/
+mutton/rabbit -> steak/cooked pork/cooked chicken/cooked mutton/cooked rabbit. Fuel seconds (standard): coal/charcoal 80,
+log/planks/bench/chest 15, stick 5, wooden tools 10, bow 15, wool 5, bowl 5. 10 s per item.
+Block drops (standard): gravel drops flint 10% of the time (else gravel); tall grass drops seeds 12.5%; wheat_7 drops
+1 wheat + 0-3 seeds (younger stages: 1 seed); carrots_3 drops 2-5 carrots (younger: 1); farmland drops dirt; torch drops
+itself; leaves stay as they are.
+
+## Farming + torches (A: blocks.js definitions, world/mesher/worldgen/textures)
+- Hoe (grip... see C) turns grass/dirt into farmland; seeds/carrots planted (placed) on farmland; crops grow a stage every
+  ~40-60 s on average while loaded (random ticks); farmland near water stays wet (darker); trampling is off.
+  Crops are cross-shaped plants with our own art per stage. Wild carrots: mature CARROTS_3 patches spawn rarely on plains
+  and forest grass at generation so players can start carrot farms.
+- Torch: small stick with a flame (our own mesh/tile, drawn as a thin post, not a full cube, not solid), placed on top of a
+  block (wall torches optional), glows. Real block light: light 14 from torches (and 13 from lit furnaces) spreading like
+  sky light with falloff, mixed into vertex light so caves and nights are lit around torches; mobs don't spawn in light >= 8
+  (A: give mobs.js a world.blockLightAt(x,y,z) and use it in mobs' darkness test).
+
+## Animal models (B: animalmodels.js)
+`createAnimalModels({ scene })` -> { create(kind) -> rig, dispose() } for 'sheep' | 'cow' | 'chicken' | 'pig' | 'rabbit' |
+'goat'; rig { object, height, radius, setPose(p), setTint(), setSheared(bool) (sheep), setBaby(bool) (smaller, bigger head),
+dispose() }; p = { t, walk 0..1, run 0..1, eat 0..1 (head down grazing), hurt 0..1, dead 0..1, headYaw, headPitch }.
+Our own chunky low-poly designs in the same style as the ape/mobs (no Minecraft models/textures), cute and readable,
+1 draw call each, ~1-3k triangles. Chicken flaps when falling/running, rabbit hops, goat has horns and a beard.
+
+## Animals, food, hunger (C: animals.js + gameplay/health/items/hud/audio)
+- animals.js (same host-authoritative sync pattern as mobs.js, own message types): spawn by day on grass in groups of 2-4
+  in fitting biomes (sheep/cows/pigs/chickens plains+forest, rabbits forest/snow/desert edges, goats mountains/snow), cap
+  ~16 near a player, persist (don't despawn near players; saved in world blockData-style or a per-chunk list is fine: they
+  should still be there when you come back). Wander, graze, flee when hit (run), follow a player holding their food within
+  8 m, breed (feed two adults the food -> a baby appears after a moment, parents wait 5 min), babies grow up in 10 min.
+  Food: cows/sheep/goats wheat, pigs carrots, chickens seeds, rabbits carrots or Sun Bloom.
+- Hits use the same hand/tool fighting as mobs (animals hp: cow 10, sheep 8, pig 10, chicken 4, rabbit 3, goat 10).
+- Drops (standard): sheep 1 wool (if not sheared) + 1-2 raw mutton; cow 0-2 leather + 1-3 raw beef; chicken 0-2 feathers +
+  1 raw chicken; pig 1-3 raw pork; rabbit 0-1 rabbit hide + 0-1 raw rabbit; goat nothing (standard) except it can be milked.
+  Shears (grip on a sheep while holding shears) -> 1-3 wool, sheep sheared until it eats grass (grass -> dirt under it).
+  Bucket (grip on a cow or goat) -> milk bucket. Chickens lay an egg every 5-10 min. Eggs thrown (trigger tap drop already
+  exists; a thrown egg has a 1/8 chance to hatch a chick).
+- Hunger: 20 points as 10 original food icons on the wrist/laptop HUD next to the hearts; drains with activity (exhaustion
+  from swinging/moving/being hurt like the standard rules, simplified); health regen only while hunger >= 18; at 0 you lose
+  health down to 1 heart. Eating: hold food in the right hand and bring it to your mouth (within ~0.25*S of the head, below
+  the eyes) for 1.6 s with munching sounds and crumbs -> restores its food points (standard values: bread 5, steak 8, cooked
+  pork 8, cooked chicken 6, cooked mutton 6, cooked rabbit 5, raw beef 3, raw pork 3, raw chicken 2, raw mutton 2, raw rabbit
+  3, carrot 3, rotten flesh 4); milk bucket drunk the same way -> empty bucket. Laptop: hold right mouse with food.
+- Hoe: grip with a hoe on grass/dirt top -> farmland (A's block). Seeds/carrots go on farmland like placing a block.
+- Saved with the player: hunger. Sounds (audio.js, procedural, original): baa-like, moo-like, cluck, oink, rabbit squeak,
+  goat bleat (our own synthesised voices, pleasant), eat_munch, burp, shear, milk, egg_pop, hoe_till.
