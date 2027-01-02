@@ -3,9 +3,12 @@
 // LEAVE (back to your own world) and the last five codes you joined (tap one to go back). There are no public lobbies:
 // a code is a world, saved on every player's headset, so coming back to the same code finds everything as you left it.
 // Poke a key with a knuckle, or point and pull the trigger (laptop: click). Same paper look as the pack and stations.
+// Update 4: two tabs on the board, CODES (all of the above) and COLOUR: 32 swatches (browns, black to white, bright
+// colours), DARKER / LIGHTER and a big preview of your colour. A pick tints your body, arms and hands at once (gameplay
+// saves settings.colour and calls main's onColour), and friends in your code see it.
 //
 // Three parts so the rules are testable in node: worldsLayout (pure rectangles), WorldsModel (typed code, validity,
-// recent codes, what a press does) and createWorldsPanel (canvas drawing, placing the board, pointing).
+// recent codes, colour, what a press does) and createWorldsPanel (canvas drawing, placing the board, pointing).
 import * as THREE from 'three';
 import { board, rr, paper, INK, PAPER, MOSS, EMBER, SKY, GOLD, FONT } from './hud.js';
 
@@ -51,13 +54,69 @@ export function pushRecent(storage, code) {
   return list;
 }
 
+// ------------------------------------------------------------------ colour (pure)
+export const DEFAULT_COLOUR = '#7a4a2a';
+export const SHADE = { step: 0.07, min: 0.06, max: 0.94 };
+// Four rows of eight: browns, black to white, warm brights, cool brights. The default (bark brown) is PALETTE[2].
+export const PALETTE = [
+  '#2e1d12', '#4f301b', '#7a4a2a', '#9a6137', '#b97d4b', '#d29f6e', '#e7c497', '#f3e2c4',
+  '#121214', '#2e3034', '#4b4e54', '#6d7077', '#92959b', '#b8bbc0', '#dcdee0', '#ffffff',
+  '#8f1d22', '#d8322b', '#f0772a', '#f5cc2e', '#ec5fa6', '#c23f8e', '#8a48d8', '#5a3fb0',
+  '#8bd13a', '#2f9e4e', '#1f6e44', '#23b5c9', '#1f8c8c', '#2f62e0', '#1f3580', '#6fa8f0',
+];
+// '#rgb' / '#rrggbb' (any case, spaces around) -> '#rrggbb'; anything else -> null. Same rule as net.js cleanColour().
+export function hexOrNull(c) {
+  if (typeof c !== 'string') return null; c = c.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(c)) return c;
+  if (/^#[0-9a-f]{3}$/.test(c)) return '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+  return null;
+}
+// net.js's cleanColour() once it has loaded, else our copy; junk -> DEFAULT_COLOUR.
+export function cleanColour(c) {
+  const own = hexOrNull(c) || DEFAULT_COLOUR;
+  if (NETMOD && typeof NETMOD.cleanColour === 'function') { try { const n = hexOrNull(NETMOD.cleanColour(c)); if (n) return n; } catch { /* ours */ } }
+  return own;
+}
+const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const hex2 = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+export function hexToHsl(hex) {
+  const [r, g, b] = rgbOf(cleanColour(hex)).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < 1e-9) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360;
+  return [h, Math.min(1, s), l];
+}
+export function hslToHex(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return '#' + hex2((r + m) * 255) + hex2((g + m) * 255) + hex2((b + m) * 255);
+}
+// dir +1 lighter, -1 darker: one step of lightness, kept inside SHADE.min..max (a colour already past the end stays).
+// Returns the new hex, or null when it can't go further that way.
+export function shadeColour(hex, dir, step = SHADE.step) {
+  const [h, s, l] = hexToHsl(hex);
+  if (dir > 0 ? l >= SHADE.max - 1e-3 : l <= SHADE.min + 1e-3) return null;
+  const out = hslToHex(h, s, dir > 0 ? Math.min(SHADE.max, l + step) : Math.max(SHADE.min, l - step));
+  return out === cleanColour(hex) ? null : out;
+}
+// The swatch a colour is, or (after DARKER / LIGHTER) the one it is nearest to.
+export function nearestSwatch(hex) {
+  const c = cleanColour(hex), exact = PALETTE.indexOf(c); if (exact >= 0) return { i: exact, exact: true };
+  const [r, g, b] = rgbOf(c); let best = 0, bd = Infinity;
+  PALETTE.forEach((p, i) => { const [pr, pg, pb] = rgbOf(p), d = (pr - r) ** 2 * 0.3 + (pg - g) ** 2 * 0.59 + (pb - b) ** 2 * 0.11; if (d < bd) { bd = d; best = i; } });
+  return { i: best, exact: false };
+}
+// ink that reads on a colour
+export function inkOn(hex) { const [r, g, b] = rgbOf(cleanColour(hex)); return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? '#1d1a16' : '#f7ecd2'; }
+
 // ------------------------------------------------------------------ layout (canvas pixels)
 const _layouts = new Map();
 export function worldsLayout(chars = DEFAULT_CODE_CHARS) {
   let L = _layouts.get(chars); if (L) return L;
   const W = WORLDS, s = W.key, step = s + W.gap, cols = W.cols, gw = cols * s + (cols - 1) * W.gap, x0 = Math.round((W.w - gw) / 2), rects = [];
   L = { w: W.w, h: 0, rects, x0, gw, chars, statusY: 124, errorY: 168 };
-  rects.push({ c: 'close', x: W.w - 104, y: 18, w: 72, h: 72 });
+  const common = [{ c: 'close', x: W.w - 104, y: 18, w: 72, h: 72 }, { c: 'tab', tab: 'codes', x: 292, y: 22, w: 190, h: 66 }, { c: 'tab', tab: 'colour', x: 498, y: 22, w: 250, h: 66 }];
+  rects.push(...common);
   L.field = { x: x0, y: 198, w: gw, h: 96, n: CODE_MAX };
   const keys = [...chars, '<'], rows = Math.ceil(keys.length / cols), ky = 322;
   keys.forEach((ch, i) => { const r = (i / cols) | 0, c = i % cols; rects.push(ch === '<' ? { c: 'back', x: x0 + c * step, y: ky + r * step, w: s, h: s } : { c: 'key', ch, x: x0 + c * step, y: ky + r * step, w: s, h: s }); });
@@ -66,20 +125,35 @@ export function worldsLayout(chars = DEFAULT_CODE_CHARS) {
   L.recentY = ay + 96 + 44;
   const cy = L.recentY + 26, cw = Math.floor((gw - (RECENT_MAX - 1) * 14) / RECENT_MAX);
   for (let i = 0; i < RECENT_MAX; i++) rects.push({ c: 'recent', i, x: x0 + i * (cw + 14), y: cy, w: cw, h: 80 });
-  L.h = cy + 80 + 40;
+  L.h = cy + 80 + 64; L.hintY = L.h - 36;
+  // the COLOUR tab: same header, status and message lines; the keypad's place holds the palette
+  const cr = L.colourRects = [...common], sw = W.key, sstep = sw + W.gap, sy = 252;
+  L.colourLabelY = 222;
+  PALETTE.forEach((_, i) => { const r = (i / cols) | 0, c = i % cols; cr.push({ c: 'swatch', i, x: x0 + c * sstep, y: sy + r * sstep, w: sw, h: sw }); });
+  const by = sy + Math.ceil(PALETTE.length / cols) * sstep + 24, bh = 130, side = 240, mid = gw - 2 * side - 40;
+  cr.push({ c: 'darker', x: x0, y: by, w: side, h: bh }, { c: 'lighter', x: x0 + gw - side, y: by, w: side, h: bh });
+  L.preview = { x: x0 + side + 20, y: by, w: mid, h: bh };
+  L.colourNoteY = by + bh + 48;
   _layouts.set(chars, L); return L;
 }
-export function worldsRectAt(L, px, py) { for (const r of L.rects) if (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h) return r; return null; }
-const sameRect = (a, b) => !!a && !!b && a.c === b.c && a.ch === b.ch && a.i === b.i;
+export function worldsRectAt(L, px, py, tab = 'codes') { for (const r of (tab === 'colour' ? L.colourRects : L.rects)) if (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h) return r; return null; }
+const sameRect = (a, b) => !!a && !!b && a.c === b.c && a.ch === b.ch && a.i === b.i && a.tab === b.tab;
 
 // ------------------------------------------------------------------ the rules (pure)
 // current: the code of the world you are in, or null for your own world. press(ref) -> { travel?, close? } | null;
 // message: a short line for the board (why JOIN did nothing, and so on).
 export class WorldsModel {
-  constructor({ current = null, storage = null, chars = DEFAULT_CODE_CHARS, clean = null, random = null } = {}) {
+  constructor({ current = null, storage = null, chars = DEFAULT_CODE_CHARS, clean = null, random = null, colour = DEFAULT_COLOUR } = {}) {
     this.current = current || null; this.storage = storage; this.chars = chars; this.clean = clean; this.random = random;
     this.typed = ''; this.message = ''; this.recent = loadRecent(storage); this.busy = false;
+    this.tab = 'codes'; this.colour = cleanColour(colour);
   }
+  // the colour changed somewhere else (settings, another board): show it, no onColour
+  setColour(hex) { this.colour = cleanColour(hex); }
+  get swatch() { return nearestSwatch(this.colour); }
+  get canLighter() { return !!shadeColour(this.colour, 1); }
+  get canDarker() { return !!shadeColour(this.colour, -1); }
+  pickColour(hex, why) { const c = cleanColour(hex); if (c === this.colour) { this.message = 'That is your colour already'; return {}; } this.colour = c; this.message = why; return { colour: c }; }
   get canJoin() { return validCode(this.typed, this) && this.typed !== this.current && !this.busy; }
   type(ch) { if (this.typed.length >= CODE_MAX || !this.chars.includes(ch)) return false; this.typed += ch; this.message = ''; return true; }
   back() { if (!this.typed) return false; this.typed = this.typed.slice(0, -1); this.message = ''; return true; }
@@ -106,6 +180,13 @@ export class WorldsModel {
         if (this.busy) return null;
         this.busy = true; this.message = 'Going back to your world…'; return { travel: { solo: true }, close: true };
       case 'recent': { const c = this.recent[ref.i]; return c ? this.go(c) : null; }
+      case 'tab': if (ref.tab !== 'codes' && ref.tab !== 'colour') return null; if (this.tab === ref.tab) return null; this.tab = ref.tab; this.message = ''; return {};
+      case 'swatch': { const c = PALETTE[ref.i]; return c ? this.pickColour(c, 'Colour ' + c.toUpperCase() + ': body, arms and hands') : null; }
+      case 'lighter': case 'darker': {
+        const up = ref.c === 'lighter', c = shadeColour(this.colour, up ? 1 : -1);
+        if (!c) { this.message = up ? 'As light as it goes' : 'As dark as it goes'; return null; }
+        return this.pickColour(c, (up ? 'Lighter: ' : 'Darker: ') + c.toUpperCase());
+      }
     }
     return null;
   }
@@ -113,12 +194,13 @@ export class WorldsModel {
 
 // ------------------------------------------------------------------ drawing + pointing
 // status(): { line, error } — the world line (e.g. 'CODE K7QP · online · 3 players') and the net's error, if any.
-export function createWorldsPanel({ scene = null, loco, audio = null, storage = null, net = null, current = null, status = null }) {
+// colour: your colour now (gameplay reads settings.colour). A pick comes back from point() as { colour }.
+export function createWorldsPanel({ scene = null, loco, audio = null, storage = null, net = null, current = null, status = null, colour = DEFAULT_COLOUR }) {
   const root = new THREE.Group(); root.name = 'worlds'; if (scene) scene.add(root);
   const chars = codeChars(net), L = worldsLayout(chars), b = board(L.w, L.h, WORLDS.metres); b.mesh.name = 'panel-worlds'; root.add(b.mesh);
   const dot = new THREE.Mesh(new THREE.CircleGeometry(0.009, 16), new THREE.MeshBasicMaterial({ color: 0xd2572b, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
   dot.renderOrder = 96; dot.visible = false; b.mesh.add(dot);
-  const model = new WorldsModel({ current, storage, chars, clean: netFn(net, 'cleanCode'), random: netFn(net, 'randomCode') });
+  const model = new WorldsModel({ current, storage, chars, clean: netFn(net, 'cleanCode'), random: netFn(net, 'randomCode'), colour });
   netModule.then(() => { if (!model.clean) model.clean = netFn(net, 'cleanCode'); if (!model.random) model.random = netFn(net, 'randomCode'); });
   let open = false, screen = false, hover = null, dirty = true, drawn = '', sigT = 0;
   const armed = { left: true, right: true }, _v = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _inv = new THREE.Matrix4();
@@ -141,19 +223,32 @@ export function createWorldsPanel({ scene = null, loco, audio = null, storage = 
     g.save(); rr(g, r.x, r.y, r.w, r.h, rad); g.clip(); g.fillStyle = 'rgba(122,82,45,.18)'; g.fillRect(r.x, r.y + r.h * 0.82, r.w, r.h * 0.18); g.fillStyle = 'rgba(255,255,255,.3)'; g.fillRect(r.x, r.y, r.w, r.h * 0.1); g.restore();
     rr(g, r.x, r.y, r.w, r.h, rad); g.lineWidth = 5; g.strokeStyle = hot ? SKY : INK; g.stroke();
     if (hot) { rr(g, r.x + 6, r.y + 6, r.w - 12, r.h - 12, rad * 0.8); g.lineWidth = 3; g.strokeStyle = SKY; g.stroke(); }
-    g.font = `900 ${size}px ${FONT}`; g.fillStyle = on ? text : 'rgba(29,26,22,.4)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 2);
+    if (!label) return;
+    fit(g, label, r.w - 18, size, 900); g.fillStyle = on ? text : 'rgba(29,26,22,.4)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 2);
   }
   function fit(g, text, max, size, weight = 800) { g.font = `${weight} ${size}px ${FONT}`; const w = g.measureText ? g.measureText(text).width : text.length * size * 0.55; if (w > max) g.font = `${weight} ${Math.max(14, Math.floor(size * max / w))}px ${FONT}`; }
   function draw() {
     const g = b.g; if (!g) return; const s = st();
     g.clearRect(0, 0, L.w, L.h); paper(g, 6, 6, L.w - 12, L.h - 12, 44);
-    g.font = `900 46px ${FONT}`; g.fillStyle = EMBER; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('WORLDS', 40, 54);
-    g.font = `700 22px ${FONT}`; g.fillStyle = INK; g.textAlign = 'right'; g.fillText(screen ? 'click a key · M closes' : 'poke a key · MENU closes', L.w - 124, 54);
-    for (const r of L.rects) if (r.c === 'close') key(g, r, 'X', { size: 38, hot: sameRect(r, hover) });
+    fit(g, 'WORLDS', 230, 46, 900); g.fillStyle = EMBER; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('WORLDS', 40, 54);
+    g.font = `700 22px ${FONT}`; g.fillStyle = 'rgba(29,26,22,.7)'; g.textAlign = 'center'; g.fillText(screen ? 'click a key · M closes' : 'poke a key with a knuckle, or point and pull the trigger · MENU closes', L.w / 2, L.hintY);
+    const colourTab = model.tab === 'colour', rects = colourTab ? L.colourRects : L.rects;
+    for (const r of rects) {
+      if (r.c === 'close') key(g, r, 'X', { size: 38, hot: sameRect(r, hover) });
+      else if (r.c === 'tab') {
+        const on = model.tab === r.tab, hot = sameRect(r, hover);
+        key(g, r, '', { fill: on ? GOLD : '#e4d2a9', hot });
+        if (on) { g.fillStyle = INK; g.fillRect(r.x + 24, r.y + r.h - 9, r.w - 48, 5); }
+        g.textBaseline = 'middle';
+        if (r.tab === 'colour') { rr(g, r.x + 16, r.y + 13, 40, 40, 10); g.fillStyle = model.colour; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); fit(g, 'COLOUR', r.w - 86, 34, 900); g.fillStyle = INK; g.textAlign = 'left'; g.fillText('COLOUR', r.x + 68, r.y + r.h / 2 + 2); }
+        else { fit(g, 'CODES', r.w - 24, 34, 900); g.fillStyle = INK; g.textAlign = 'center'; g.fillText('CODES', r.x + r.w / 2, r.y + r.h / 2 + 2); }
+      }
+    }
     // where you are
     g.textAlign = 'left'; fit(g, 'NOW: ' + s.line, L.w - 80, 36, 900); g.fillStyle = MOSS; g.fillText('NOW: ' + s.line, 40, L.statusY);
-    const err = s.error || model.message || (model.current ? 'Friends join with this code. Everything you do here is saved.' : "Type a friend's code, or press NEW CODE to start a world");
+    const err = s.error || model.message || (colourTab ? 'Pick your colour: your body, arms and hands change at once' : model.current ? 'Friends join with this code. Everything you do here is saved.' : "Type a friend's code, or press NEW CODE to start a world");
     fit(g, err, L.w - 80, 26, 700); g.fillStyle = s.error ? EMBER : INK; g.fillText(err, 40, L.errorY);
+    if (colourTab) { drawColour(g); b.tex.needsUpdate = true; return; }
     // the typed code
     const F = L.field, bw = (F.w - (F.n - 1) * 10) / F.n;
     for (let i = 0; i < F.n; i++) {
@@ -174,7 +269,43 @@ export function createWorldsPanel({ scene = null, loco, audio = null, storage = 
     g.font = `800 24px ${FONT}`; g.fillStyle = MOSS; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(model.recent.length ? 'RECENT CODES (tap to go back)' : 'RECENT CODES show up here', L.x0, L.recentY);
     b.tex.needsUpdate = true;
   }
-  const signature = () => { const s = st(); return [open, screen, hover ? hover.c + (hover.ch || '') + (hover.i ?? '') : '-', model.typed, model.message, model.busy, model.recent.join(','), s.line, s.error].join('|'); };
+  function swatchKey(g, r, hex, { hot = false, picked = false, near = false } = {}) {
+    const rad = r.w * 0.24;
+    if (picked) { rr(g, r.x - 8, r.y - 8, r.w + 16, r.h + 16, rad * 1.3); g.fillStyle = GOLD; g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); }
+    rr(g, r.x, r.y, r.w, r.h, rad); g.fillStyle = hex; g.fill();
+    g.save(); rr(g, r.x, r.y, r.w, r.h, rad); g.clip(); g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(r.x, r.y + r.h * 0.8, r.w, r.h * 0.2); g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(r.x, r.y, r.w, r.h * 0.1); g.restore();
+    rr(g, r.x, r.y, r.w, r.h, rad); g.lineWidth = 5; g.strokeStyle = hot ? SKY : INK; g.stroke();
+    if (hot) { rr(g, r.x + 7, r.y + 7, r.w - 14, r.h - 14, rad * 0.8); g.lineWidth = 4; g.strokeStyle = SKY; g.stroke(); }
+    if (near) { rr(g, r.x - 7, r.y - 7, r.w + 14, r.h + 14, rad * 1.3); g.lineWidth = 4; g.strokeStyle = GOLD; g.setLineDash([12, 8]); g.stroke(); g.setLineDash([]); }
+    if (picked) { // a tick in the ink that reads on this colour
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2; g.beginPath(); g.moveTo(cx - 20, cy + 1); g.lineTo(cx - 6, cy + 15); g.lineTo(cx + 21, cy - 14);
+      g.lineWidth = 10; g.strokeStyle = inkOn(hex); g.stroke();
+    }
+  }
+  function drawColour(g) {
+    const c = model.colour, sw = model.swatch;
+    g.font = `800 26px ${FONT}`; g.fillStyle = MOSS; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('YOUR COLOUR · body, arms and hands · friends see it too', L.x0, L.colourLabelY);
+    for (const r of L.colourRects) {
+      const hot = sameRect(r, hover);
+      if (r.c === 'swatch') swatchKey(g, r, PALETTE[r.i], { hot, picked: sw.exact && sw.i === r.i, near: !sw.exact && sw.i === r.i });
+      else if (r.c === 'lighter' || r.c === 'darker') {
+        const up = r.c === 'lighter', next = shadeColour(c, up ? 1 : -1);
+        key(g, r, '', { hot, fill: '#e4d2a9', on: !!next });
+        rr(g, r.x + 18, r.y + 35, 60, 60, 14); g.fillStyle = next || c; g.fill(); g.lineWidth = 4; g.strokeStyle = next ? INK : 'rgba(29,26,22,.35)'; g.stroke();
+        fit(g, up ? 'LIGHTER' : 'DARKER', r.w - 108, 31, 900); g.fillStyle = next ? INK : 'rgba(29,26,22,.4)'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(up ? 'LIGHTER' : 'DARKER', r.x + 92, r.y + r.h / 2 + 2);
+      }
+    }
+    // the preview: your colour, with the darker shade a palm / nail gets, and its code
+    const P = L.preview, rad = 26, dark = shadeColour(c, -1) || c;
+    rr(g, P.x, P.y, P.w, P.h, rad); g.fillStyle = c; g.fill();
+    g.save(); rr(g, P.x, P.y, P.w, P.h, rad); g.clip(); g.fillStyle = dark; g.fillRect(P.x, P.y + P.h * 0.74, P.w, P.h * 0.26); g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(P.x, P.y, P.w, P.h * 0.1); g.restore();
+    rr(g, P.x, P.y, P.w, P.h, rad); g.lineWidth = 6; g.strokeStyle = INK; g.stroke();
+    g.font = `900 44px ${FONT}`; g.fillStyle = inkOn(c); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(c.toUpperCase(), P.x + P.w / 2, P.y + P.h * 0.38);
+    g.font = `800 22px ${FONT}`; g.fillStyle = inkOn(dark); g.fillText('YOU', P.x + P.w / 2, P.y + P.h * 0.87);
+    g.font = `700 24px ${FONT}`; g.fillStyle = INK; g.textAlign = 'center';
+    g.fillText(sw.exact ? 'The ticked swatch is your colour. It is saved on this headset.' : 'A shade of the ringed swatch. It is saved on this headset.', L.w / 2, L.colourNoteY);
+  }
+  const signature = () => { const s = st(); return [open, screen, hover ? hover.c + (hover.ch || '') + (hover.i ?? '') + (hover.tab || '') : '-', model.typed, model.message, model.busy, model.recent.join(','), s.line, s.error, model.tab, model.colour].join('|'); };
 
   // pointers: { pokes: [{ side, tip }], ray: { o, d, click } | null }. Returns what the press asked for ({ travel, close }) or null.
   function point({ pokes = [], ray = null } = {}) {
@@ -193,8 +324,8 @@ export function createWorldsPanel({ scene = null, loco, audio = null, storage = 
       if (_d.z < -1e-4 && _o.z > 0) { const t = -_o.z / _d.z; lx = _o.x + _d.x * t; ly = _o.y + _d.y * t; have = Math.abs(lx) < W / 2 && Math.abs(ly) < H / 2; if (have && ray.click) pressed = true; }
     }
     let ref = null;
-    if (have) { ref = worldsRectAt(L, (lx / W + 0.5) * L.w, (0.5 - ly / H) * L.h); dot.visible = true; dot.position.set(lx, ly, 0.003); } else dot.visible = false;
-    if (!sameRect(ref, hover)) { hover = ref ? { c: ref.c, ch: ref.ch, i: ref.i } : null; dirty = true; }
+    if (have) { ref = worldsRectAt(L, (lx / W + 0.5) * L.w, (0.5 - ly / H) * L.h, model.tab); dot.visible = true; dot.position.set(lx, ly, 0.003); } else dot.visible = false;
+    if (!(ref ? sameRect(ref, hover) : !hover)) { hover = ref ? { c: ref.c, ch: ref.ch, i: ref.i, tab: ref.tab } : null; dirty = true; }
     if (pressed && ref) { const r = model.press(ref); if (audio) audio.play('click', { gain: r ? 0.5 : 0.18, rate: r ? 1 : 0.7 }); dirty = true; return r || { none: true }; }
     return null;
   }
@@ -211,5 +342,7 @@ export function createWorldsPanel({ scene = null, loco, audio = null, storage = 
     open = false; if (scene) scene.remove(root); root.remove(b.mesh);
     b.mesh.geometry.dispose(); b.mesh.material.dispose(); if (b.tex) b.tex.dispose(); dot.geometry.dispose(); dot.material.dispose();
   }
-  return { root, board: b, model, layout: L, show, hide, point, update, dispose, markDirty() { dirty = true; }, get isOpen() { return open; }, get hover() { return hover; } };
+  function setColour(hex) { const c = cleanColour(hex); if (c !== model.colour) { model.setColour(c); dirty = true; } }
+  function setTab(t) { if ((t === 'codes' || t === 'colour') && t !== model.tab) { model.tab = t; model.message = ''; hover = null; dirty = true; } }
+  return { root, board: b, model, layout: L, show, hide, point, update, dispose, setColour, setTab, markDirty() { dirty = true; }, get isOpen() { return open; }, get hover() { return hover; }, get tab() { return model.tab; } };
 }

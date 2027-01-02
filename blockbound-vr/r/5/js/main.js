@@ -11,6 +11,9 @@ import { VoxelCollider } from './voxelcollider.js';
 import { Locomotion } from './locomotion.js';
 import { XRInput, ScreenInput } from './xrinput.js';
 import { createHands, loadHandModel } from './hands.js';
+import { createBody } from './body.js';
+import { createMobModels } from './mobmodels.js';
+import { createMobs } from './mobs.js';
 import { createAudio } from './audio.js';
 import { createGameplay } from './gameplay.js';
 
@@ -55,7 +58,7 @@ function showNotice(text, seconds = 4, bad = false) {
 window.__oopsVR = (m) => showNotice('SOMETHING BROKE\n' + String(m).slice(0, 40), 9, true);
 
 // ---------------------------------------------------------------- game objects
-let world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, xrInput, screenInput, input, code = null, travelling = false; const loco = new Locomotion(null);
+let mobModels, mobs, body, world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, xrInput, screenInput, input, code = null, travelling = false; const loco = new Locomotion(null);
 let ready = false, xrOK = false, started = false, entering = false, offered = false, paused = false, recentre = false, snapReady = true, last = 0, spawned = false;
 
 async function boot() {
@@ -63,13 +66,16 @@ async function boot() {
   bar(0.02);
   audio = quietly(createAudio());
   if (!settings.get('name')) settings.set('name', autoName());
-  net = createNet({ getProfile: () => ({ name: settings.get('name'), scale: scale() }) });
+  net = createNet({ getProfile: () => ({ name: settings.get('name'), scale: scale(), colour: settings.get('colour') }) });
   await net.init();
   voice = createVoice({ net, audio, settings }); remotes = createRemotes({ scene, net });
   net.on('host', () => { if (stations && stations.setAuthority) stations.setAuthority(!code || net.isHost); });
   await loadHandModel(); // the player's own hand (assets/player_hand.glb); the built-in paw if it can't load
+  mobModels = createMobModels({ scene });
   xrInput = new XRInput(); input = xrInput;
-  hands = createHands({ scene, loco, input: inputProxy });
+  // Your body hangs from your head and leans or lies down with it; the arms start at its shoulders. One colour for all of it.
+  body = createBody({ scene, loco, colour: settings.get('colour') });
+  hands = createHands({ scene, loco, input: inputProxy, body, colour: settings.get('colour') });
   // ?code=XXXX in the link goes straight into that friends' world.
   const want = cleanCode(params.get('code'));
   if (params.get('code') && !want) say("That world code won't work, so you're in your own world.", true);
@@ -96,8 +102,12 @@ async function enterWorld(newCode, onProgress = () => {}, onBuild = () => {}) {
   if (world.setEditor && net.me && net.me.id) world.setEditor(net.me.id);
   collider = new VoxelCollider(world); loco.collider = collider; applyScale();
   stations = createStations(world); if (stations.setAuthority) stations.setAuthority(!code || net.isHost);
-  gameplay = createGameplay({ scene, camera, world, loco, hands, input: inputProxy, audio, settings, stations, travel, net, code });
+  gameplay = createGameplay({ scene, camera, world, loco, hands, input: inputProxy, audio, settings, stations, travel, net, code, onColour: setColour });
   loco.onTouch = (...a) => gameplay.onTouch(...a);
+  // Night monsters: the host (or you alone) runs them; friends in a code see the same ones.
+  mobs = createMobs({ scene, world, models: mobModels, net, audio, getPlayers, onHurtMe: (a, from) => gameplay && gameplay.hurt(a, from), onDrop: (id, n, pos) => gameplay && gameplay.dropItem(id, n, pos) });
+  gameplay.mobs = mobs;
+  gameplay.onRespawn = (head) => { startAt = { head: head.clone(), yaw: loco.yaw || 0 }; placePlayer(); };
   if (code) { net.join(code); sync = createSync({ world, stations, net }); } else { if (net.state !== 'offline') net.leave(); sync = null; }
   // Start where the player left off in this world, otherwise on dry land near its middle.
   const saved = gameplay.load();
@@ -109,6 +119,16 @@ async function enterWorld(newCode, onProgress = () => {}, onBuild = () => {}) {
   placePlayer();
   if (window.__dig && window.__dig.THREE) expose();
 }
+// The colour picked on the WORLDS board: body, arms and hands, and what friends see.
+function setColour(hex) { try { hands.setColour(hex); body.setColour(hex); if (net && net.updateProfile) net.updateProfile(); } catch (e) { console.warn('colour', e); } }
+// Everyone the monsters can go after: you, and friends whose heads are drawn.
+const _players = [];
+function getPlayers() {
+  _players.length = 0;
+  _players.push({ id: (net && net.me && net.me.id) || 'me', head: loco.head, scale: scale(), me: true, alive: !!gameplay && !gameplay.dead && !travelling });
+  if (net && remotes && code) for (const [id, p] of net.peers) { const h = remotes.headOf(id); if (h) _players.push({ id, head: h, scale: p.scale || 1, me: false, alive: true }); }
+  return _players;
+}
 function saveAll() { if (travelling) return; try { if (gameplay) gameplay.save(); if (world) world.save(); } catch (e) { console.warn('save', e); } }
 // The WORLDS board (menu button) calls this: { code } for a friends' world, { solo: true } for your own.
 async function travel(to) {
@@ -119,6 +139,7 @@ async function travel(to) {
   travelling = true; showNotice(next ? 'JOINING ' + next : 'BACK TO YOUR WORLD', 0);
   try {
     if (sync) { sync.dispose(); sync = null; }
+    if (mobs) { mobs.dispose(); mobs = null; }
     const g = gameplay; gameplay = null; g.dispose({ save: true });
     if (stations && stations.dispose) stations.dispose();
     await world.dispose(); // waits for the last edits to be written
@@ -225,10 +246,11 @@ function scale() { const s = +settings.get('playerScale'); return s >= 0.5 && s 
 function applyScale() { if (loco.setScale) loco.setScale(scale()); }
 settings.on('playerScale', () => { applyScale(); if (loco.ready) loco.recentre(); });
 function present(dt) {
-  if (travelling) { hands.update(dt); return; }
-  world.update(dt, loco.head); hands.update(dt);
+  if (travelling) { body.update(dt); hands.update(dt); return; }
+  world.update(dt, loco.head); body.update(dt); hands.update(dt);
   if (stations && stations.update) stations.update(dt);
   gameplay.update(dt);
+  if (mobs) mobs.update(dt);
   if (sync) sync.update(dt);
   try { net.sendPose(capturePose(loco, hands)); remotes.update(dt); voice.update(camera, remotes.headOf); } catch (e) { if (!present.said) { present.said = true; console.warn('net', e); } }
   const u = shell.material.uniforms, want = settings.get('vignette') ? Math.min(1, loco.velocity.length() / 6) : 0;
@@ -247,7 +269,7 @@ function frame(t, xrFrame) {
 }
 
 function expose() {
-  Object.assign(window.__dig, { THREE, renderer, scene, camera, rig, loco, world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, settings, travel, input: () => input, begin, screenTest, get code() { return code; },
+  Object.assign(window.__dig, { THREE, renderer, scene, camera, rig, loco, body, mobs: () => mobs, world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, settings, travel, input: () => input, begin, screenTest, get code() { return code; },
     step(dt = 1 / 72, xrFrame = null) { step(dt, xrFrame); present(dt); }, render() { renderer.render(scene, camera); } });
   Object.defineProperty(window.__dig, 'state', { get() { return { started, paused, pos: loco.head.toArray(), xr: renderer.xr.isPresenting, fps: window.__fps, stats: world.stats }; } });
 }

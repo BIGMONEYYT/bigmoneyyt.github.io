@@ -1,22 +1,23 @@
-// net.js - BLOCKBOUND multiplayer (update 3): world codes with friends, no public lobbies.
+// net.js - BLOCKBOUND multiplayer (update 3, colours update 4): world codes with friends, no public lobbies.
 // Peer-to-peer star like GUTSWING's net.js (same author, proven in headsets): whoever holds the room peer id
 // 'blockbound-1-<CODE>' on the public PeerJS server is the host and relays everything; up to 8 players.
 // Identity: each device makes a signing key once; player id = hash of its public key, proven on every join.
 // If the host leaves, the next player on the roster takes over within a few seconds (the others reconnect to that
 // player's personal peer, and it claims the room id again for late joiners).
 //
-//   const net = createNet({ getProfile: () => ({ name, scale }) })
+//   const net = createNet({ getProfile: () => ({ name, scale, colour }) })   colour '#rrggbb' (cleanColour)
 //   await net.join(code) -> true when online (hosting or joined), false when it failed (net.error says why)
 //   net.leave()
 //   net.state            'offline' | 'connecting' | 'online'
 //   net.isHost           true while hosting, and while offline (your world is yours); false as a guest
 //   net.code             the code joined / being joined, or null
 //   net.me               { id, name } (id is null until the first join or net.init())
-//   net.peers            Map id -> { id, name, scale } of the OTHER players in the room
+//   net.peers            Map id -> { id, name, scale, colour } of the OTHER players in the room
 //   net.hostId           id of the room's host (me while hosting or offline)
 //   net.error / net.note last failure text ('' when none) / last status text, both short and upper case
 //   net.on(type, fn)     -> unsubscribe. Types:
-//       'roster'  (list)             list = every player in the room, me included: [{ id, name, scale, host, me }]
+//       'roster'  (list)             list = every player in the room, me included: [{ id, name, scale, colour, host, me }]
+//                                    Fires on every player when anyone's name / scale / colour changes.
 //       'state'   (state, note)
 //       'message' (type, data, fromId)
 //       'host'    (isHost)           whenever the host is (re)decided: after a join, a host change, or leaving.
@@ -29,10 +30,11 @@
 //                fingers: { left: { index, grip, thumb }, right: { ... } }, scale }    (remote.js capturePose fills it)
 //   net.poseOf(id)                   -> interpolated pose (same shape, plus age ms; reused object) or null if none
 //                                       has arrived in the last 3 s
-//   net.updateProfile()              re-send name / scale after they change
+//   net.updateProfile()              re-send name / scale / colour after they change (reaches everyone live)
 //   net.voicePeer(), net.peerIdOf(id), net.myId    for voice.js
 //   net.dispose()                    stop timers (tests)
-// Exports: createNet, autoName, cleanName, cleanCode, randomCode, CODE_CHARS, packPose, unpackPose.
+// Exports: createNet, autoName, cleanName, cleanCode, cleanColour, DEFAULT_COLOUR, randomCode, CODE_CHARS, packPose, unpackPose.
+// Older clients (no colour in their hello / roster / 'me') are fine: their colour reads as DEFAULT_COLOUR.
 // Nothing here throws into the game: a missing PeerJS / WebRTC / crypto leaves the state 'offline' with net.error set.
 const VERSION = 1, PREFIX = 'blockbound-' + VERSION + '-', MAX = 8;
 const HB_MS = 1000, DEAD_MS = 5000, DELAY = 100, STALE_MS = 3000, POSE_MS = 50, U_ID = 37, PKT = 80;
@@ -66,6 +68,14 @@ export function cleanCode(c) {
   return BAD.test(c) ? null : c;
 }
 export function randomCode(n = 6) { let c; do { c = ''; for (let i = 0; i < n; i++) c += CODE_CHARS[rand32() % CODE_CHARS.length]; } while (!cleanCode(c)); return c; }
+export const DEFAULT_COLOUR = '#7a4a2a';
+// '#rgb' or '#rrggbb' (any case, spaces around ignored) -> '#rrggbb' lower case; anything else -> DEFAULT_COLOUR.
+export function cleanColour(c) {
+  if (typeof c !== 'string') return DEFAULT_COLOUR; c = c.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(c)) return c;
+  if (/^#[0-9a-f]{3}$/.test(c)) return '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+  return DEFAULT_COLOUR;
+}
 const cleanScale = (s) => { s = +s; return s >= 0.5 && s <= 3 ? Math.round(s * 1000) / 1000 : 1.8; };
 
 async function pidOf(pubHex) { return hex(await crypto.subtle.digest('SHA-256', unhex(pubHex))).slice(0, 24); }
@@ -99,8 +109,8 @@ function loadPeer() {
   }));
 }
 
-/* ---------- binary poses: [type u8][slot u8][seq u16][ts f32][3 x (pos f32x3, quat i16x4)][6 finger u8][scale u16][pad] ---------- */
-const SN = 28; // floats per snapshot: 3 x 7, 6 fingers, scale
+/* ---------- binary poses: [type u8][slot u8][seq u16][ts f32][3 x (pos f32x3, quat i16x4)][6 finger u8][scale u16][height u16 mm][pad] ---------- */
+const SN = 29; // floats per snapshot: 3 x 7, 6 fingers, scale, head height above the rig floor (0 = not sent)
 const _pq = [[0, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 1]];
 function partOf(p, a) { const P = p?.pos, Q = p?.quat; a[0] = +P?.x || 0; a[1] = +P?.y || 0; a[2] = +P?.z || 0; a[3] = +Q?.x || 0; a[4] = +Q?.y || 0; a[5] = +Q?.z || 0; a[6] = Q && Number.isFinite(+Q.w) ? +Q.w : 1; return a; }
 export function packPose(slot, seq, ts, pose) {
@@ -109,12 +119,13 @@ export function packPose(slot, seq, ts, pose) {
   let o = 8; for (const p of parts) { for (let i = 0; i < 3; i++) D.setFloat32(o + i * 4, p[i], true); for (let i = 0; i < 4; i++) D.setInt16(o + 12 + i * 2, Math.round(Math.max(-1, Math.min(1, p[3 + i])) * 32767), true); o += 20; }
   const f = pose.fingers || {}, fl = [f.left?.index, f.left?.grip, f.left?.thumb, f.right?.index, f.right?.grip, f.right?.thumb];
   for (let i = 0; i < 6; i++) D.setUint8(68 + i, Math.round(Math.max(0, Math.min(1, +fl[i] || 0)) * 255));
-  D.setUint16(74, Math.round(cleanScale(pose.scale) * 1000), true); return b;
+  D.setUint16(74, Math.round(cleanScale(pose.scale) * 1000), true);
+  const h = +pose.height; D.setUint16(76, Number.isFinite(h) && h > 0 ? Math.min(65535, Math.round(h * 1000)) : 0, true); return b;
 }
 // -> false when the packet is not a sane pose
 export function unpackPose(D, out) {
   let o = 8, k = 0; for (let p = 0; p < 3; p++) { for (let i = 0; i < 3; i++) { const v = D.getFloat32(o + i * 4, true); if (!(Math.abs(v) < 100000)) return false; out[k++] = v; } for (let i = 0; i < 4; i++) out[k++] = D.getInt16(o + 12 + i * 2, true) / 32767; o += 20; }
-  for (let i = 0; i < 6; i++) out[k++] = D.getUint8(68 + i) / 255; out[k] = cleanScale(D.getUint16(74, true) / 1000); return true;
+  for (let i = 0; i < 6; i++) out[k++] = D.getUint8(68 + i) / 255; out[k++] = cleanScale(D.getUint16(74, true) / 1000); out[k] = D.getUint16(76, true) / 1000; return true;
 }
 class Track { // jitter buffer, interpolates DELAY ms behind the newest packet's clock
   constructor() { this.t = new Float64Array(16); this.d = Array.from({ length: 16 }, () => new Float32Array(SN)); this.n = 0; this.off = null; this.seq = -1; this.last = 0; this.o = new Float32Array(SN); }
@@ -139,7 +150,7 @@ const newPose = () => ({ head: { pos: v3(), quat: q4() }, left: { pos: v3(), qua
 function fillPose(O, out) {
   const parts = [out.head, out.left, out.right];
   for (let p = 0; p < 3; p++) { const k = p * 7; parts[p].pos.set(O[k], O[k + 1], O[k + 2]); parts[p].quat.set(O[k + 3], O[k + 4], O[k + 5], O[k + 6]); }
-  const f = out.fingers; f.left.index = O[21]; f.left.grip = O[22]; f.left.thumb = O[23]; f.right.index = O[24]; f.right.grip = O[25]; f.right.thumb = O[26]; out.scale = O[27];
+  const f = out.fingers; f.left.index = O[21]; f.left.grip = O[22]; f.left.thumb = O[23]; f.right.index = O[24]; f.right.grip = O[25]; f.right.thumb = O[26]; out.scale = O[27]; out.height = O[28] > 0.01 ? O[28] : undefined;
   return out;
 }
 
@@ -147,7 +158,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
   const L = {}; const emit = (e, ...a) => { for (const f of (L[e] || []).slice()) try { f(...a); } catch (err) { console.error(err); } };
   let me = null, mePeer = null, room = null, seq = 0, joinN = 0, poseT = -1e9, disposed = false;
   const peers = new Map(), tracks = new Map(), poses = new Map();
-  const prof = () => { let p = {}; try { p = getProfile?.() || {}; } catch (_) {} return { name: p.name ? cleanName(p.name) : (api.me.name || (api.me.name = autoName())), scale: cleanScale(p.scale) }; };
+  const prof = () => { let p = {}; try { p = getProfile?.() || {}; } catch (_) {} return { name: p.name ? cleanName(p.name) : (api.me.name || (api.me.name = autoName())), scale: cleanScale(p.scale), colour: cleanColour(p.colour) }; };
   const setState = (s, note) => { const was = api.state; api.state = s; if (note !== undefined) api.note = note; if (was !== s || note !== undefined) emit('state', s, api.note); };
   const status = (t) => { api.note = t; emit('state', api.state, t); };
 
@@ -201,16 +212,17 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
 
   /* ---------- shared bookkeeping ---------- */
   function list() {
-    if (!room) return me ? [{ id: me.id, name: prof().name, scale: prof().scale, host: true, me: true }] : [];
-    const a = [{ id: me.id, name: prof().name, scale: prof().scale, host: room.host, me: true }];
-    for (const p of peers.values()) a.push({ id: p.id, name: p.name, scale: p.scale, host: !room.host && room.hostId === p.id, me: false });
+    const P = prof();
+    if (!room) return me ? [{ id: me.id, name: P.name, scale: P.scale, colour: P.colour, host: true, me: true }] : [];
+    const a = [{ id: me.id, name: P.name, scale: P.scale, colour: P.colour, host: room.host, me: true }];
+    for (const p of peers.values()) a.push({ id: p.id, name: p.name, scale: p.scale, colour: p.colour, host: !room.host && room.hostId === p.id, me: false });
     return a;
   }
   const tellRoster = () => emit('roster', list());
   function addPeer(e, quiet) {
-    const had = peers.has(e.id), p = peers.get(e.id) || { id: e.id }, name = cleanName(e.name), scale = cleanScale(e.scale), peer = typeof e.peer === 'string' && e.peer ? e.peer.slice(0, 80) : null;
-    const moved = !had || p.name !== name || p.peer !== peer || p.scale !== scale;
-    p.name = name; p.scale = scale; p.slot = e.slot; p.peer = peer; peers.set(e.id, p); if (!tracks.has(e.id)) tracks.set(e.id, new Track()); if (moved && !quiet) tellRoster(); return moved;
+    const had = peers.has(e.id), p = peers.get(e.id) || { id: e.id }, name = cleanName(e.name), scale = cleanScale(e.scale), colour = cleanColour(e.colour), peer = typeof e.peer === 'string' && e.peer ? e.peer.slice(0, 80) : null;
+    const moved = !had || p.name !== name || p.peer !== peer || p.scale !== scale || p.colour !== colour;
+    p.name = name; p.scale = scale; p.colour = colour; p.slot = e.slot; p.peer = peer; peers.set(e.id, p); if (!tracks.has(e.id)) tracks.set(e.id, new Track()); if (moved && !quiet) tellRoster(); return moved;
   }
   function dropPeer(id, quiet) { if (!peers.has(id)) return; peers.delete(id); tracks.delete(id); poses.delete(id); if (!quiet) tellRoster(); }
   function dropAll() { const had = peers.size; for (const id of [...peers.keys()]) dropPeer(id, true); if (had) tellRoster(); }
@@ -218,7 +230,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
 
   /* ---------- host ---------- */
   function incoming(conn) { const K = wrap(conn); if (room?.host) accept(K); else { K.onMsg = (m) => { if (room?.host) { accept(K); K.onMsg(m); } else if (m.t === 'hello') { K.send({ t: 'notyet' }); setTimeout(K.close, 300); } }; } }
-  const rosterMsg = () => ({ t: 'roster', list: [{ id: me.id, slot: room.slot, peer: mePeer.id, ...prof() }, ...[...room.members.values()].map((m) => ({ id: m.id, slot: m.slot, peer: m.peer, name: m.name, scale: m.scale }))], host: me.id });
+  const rosterMsg = () => ({ t: 'roster', list: [{ id: me.id, slot: room.slot, peer: mePeer.id, ...prof() }, ...[...room.members.values()].map((m) => ({ id: m.id, slot: m.slot, peer: m.peer, name: m.name, scale: m.scale, colour: m.colour }))], host: me.id });
   const sendRoster = () => { const r = rosterMsg(); for (const m of room.members.values()) m.K.send(r); };
   function remove(m) { if (!room?.host || room.members.get(m.id) !== m) return; room.members.delete(m.id); m.K.onClose = null; setTimeout(m.K.close, 250); dropPeer(m.id); sendRoster(); }
   function route(from, m) { // a guest's message: deliver to me and/or pass it on, in the order it arrived
@@ -234,7 +246,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
       if (room !== mine) { K.close(); return; }
       if (mem) {
         if (m.t === 'm') route(mem, m); else if (m.t === 'bye') remove(mem);
-        else if (m.t === 'me') { mem.name = cleanName(m.name); mem.scale = cleanScale(m.scale); addPeer(mem); sendRoster(); } return;
+        else if (m.t === 'me') { mem.name = cleanName(m.name); mem.scale = cleanScale(m.scale); mem.colour = cleanColour(m.colour); addPeer(mem); sendRoster(); } return;
       }
       if (busy) return;
       if (m.t === 'hello' && !hi) { if (room.members.size >= MAX - 1) { K.send({ t: 'full' }); setTimeout(K.close, 300); return; } if (!isHex(m.pub, 130) || !isHex(m.n, 64)) return K.close(); hi = m; ch = nonce(); busy = true; const sig = await me.sign('host' + m.n + room.id); busy = false; K.send({ t: 'prove', n: ch, pub: me.pubHex, sig }); return; }
@@ -244,7 +256,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
         const old = room.members.get(id); if (old) { room.members.delete(id); old.K.onClose = null; old.K.close(); }
         if (room.members.size >= MAX - 1) { K.send({ t: 'full' }); setTimeout(K.close, 300); return; }
         const used = new Set([room.slot, ...[...room.members.values()].map((x) => x.slot)]); let slot = 0; while (used.has(slot)) slot++;
-        mem = { id, slot, K, peer: String(K.peer || hi.peer || '').slice(0, 80), name: cleanName(hi.name), scale: cleanScale(hi.scale) }; room.members.set(id, mem);
+        mem = { id, slot, K, peer: String(K.peer || hi.peer || '').slice(0, 80), name: cleanName(hi.name), scale: cleanScale(hi.scale), colour: cleanColour(hi.colour) }; room.members.set(id, mem);
         const r = rosterMsg(); K.send({ t: 'welcome', slot, list: r.list, host: me.id }); addPeer(mem); sendRoster();
       }
     };
@@ -323,7 +335,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
   }
   const api = {
     state: 'offline', isHost: true, code: null, hostId: null, error: '', note: '', me: { id: null, name: '' }, myId: null, peers,
-    cleanCode, randomCode, autoName,
+    cleanCode, cleanColour, randomCode, autoName,
     async init() { try { if (!me) { me = await loadIdentity(storageKey); api.me.id = api.myId = me.id; } api.hostId ||= me.id; } catch (e) { api.error = String(e?.message || e); } api.me.name = prof().name; return api.me.id; },
     async join(code) {
       const c = cleanCode(code); if (!c) { api.error = "THAT CODE WON'T WORK"; status(api.error); return false; }
@@ -342,7 +354,7 @@ export function createNet({ getProfile, Peer: PeerClass = null, storageKey = 'bl
       if (my !== joinN) return false; goOffline("COULDN'T JOIN " + c, "COULDN'T JOIN " + c + '. TRY AGAIN.'); emit('host', true); return false;
     },
     leave() { const was = api.state !== 'offline'; joinN++; closeRoom(); goOffline('OFFLINE'); if (was) emit('host', true); },
-    updateProfile() { api.me.name = prof().name; if (!room) return; if (room.host) { sendRoster(); tellRoster(); } else room.K.send({ t: 'me', ...prof() }); },
+    updateProfile() { api.me.name = prof().name; if (!room) return; if (room.host) sendRoster(); else room.K.send({ t: 'me', ...prof() }); tellRoster(); },
     send(type, data, toId) {
       if (!room || typeof type !== 'string') return false; const to = toId && toId !== me.id ? toId : null; if (toId && !to) return false;
       if (!room.host) { room.K.send(to ? { t: 'm', ty: type, d: data, to } : { t: 'm', ty: type, d: data }); return true; }

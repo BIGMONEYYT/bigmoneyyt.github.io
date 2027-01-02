@@ -308,3 +308,54 @@ real life, then my body like leans with it... like in Gila, like if I lay down, 
   from the body (so arms stay attached when you lean or lie down). Local player: body visible when you look down (hide what
   is within ~0.25*S of the eyes, never cover the view). Remote players: same body from their received head pose, their
   colour from net.peers.get(id).colour. Few draw calls.
+
+# UPDATE 5 (Jan 2): night monsters (zombies and skeletons), health, fighting
+Release folder r/5 (copy of r/4). Edit ONLY r/5. Player's words: "when it's nighttime, add monsters like in Minecraft, but
+don't make them look bad. I want you to add skeletons. I want you to add zombies."
+ORIGINAL designs only: generic blocky undead of our own (no Minecraft zombie/skeleton models, proportions copied 1:1,
+textures, colours scheme, or sounds). They must look good: chunky low-poly, detailed, lit, animated.
+Night = world.timeOfDay in [0.5, 1) (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight).
+
+## Items (C adds to items.js)
+278 BONE ('Bone'), 279 ARROW ('Arrow'), 280 ROT_SCRAP ('Rotten Scrap', food later). Stack 64.
+
+## Models (B): r/5/js/mobmodels.js
+`createMobModels({ scene })` -> `{ create(kind) -> rig, createArrow() -> Object3D, dispose() }`, kind 'zombie'|'skeleton'.
+rig: `{ object (Object3D in the scene), height, radius, setPose(p), setTint(r,g,b,amount), dispose() }` where p =
+{ t, walk (0..1 speed), attack (0..1 swing phase), aim (0..1 bow drawn), hurt (0..1 flash), dead (0..1 fall/fade),
+  burn (0..1 smoke/embers), headYaw, headPitch }. Sizes: about 1.9 m tall, 0.6 m wide (blocks are 1 m; the player is a
+1.8x ape). Zombie: hunched, ragged clothes, mottled sickly skin, glowing eyes, arms reaching forward, shambling walk.
+Skeleton: bone ribs and limbs with gaps, skull with dark sockets and glowing pupils, carries a bow, draws and aims.
+Cheap: SkinnedMesh or bone hierarchy, 1-2 draw calls per mob, up to 20 mobs at 72 fps on Quest.
+
+## Mob logic + sync (A): r/5/js/mobs.js
+`createMobs({ scene, world, models, net, audio, getPlayers, onHurtMe })` -> mobs:
+- `getPlayers()` -> [{ id, head: Vector3, scale, me: bool, alive: bool }] (main builds it: you + remote players' heads).
+- Host simulates (solo = host). Spawning: night, on dark ground (no sky light or night surface) 24..64 m from a player, not
+  in water, never in sight within 16 m, cap 12 near each player (20 total); also deep in dark caves any time. Despawn if
+  > 96 m from everyone. At sunrise, mobs under open sky catch fire (burn 0..1) and die within ~6 s; in shade they live on.
+- Voxel physics: gravity, collide (box vs blocks), step up 1 block, jump small gaps, don't walk off > 3 block drops, swim up.
+  Simple pathing toward the target (greedy + sidestep around walls; good enough to follow over hills).
+- Zombie: wanders, spots a player within 24 m, chases at ~3.2 m/s, melee hit 3 damage (1.5 hearts) every 1 s within reach
+  1.3 m of the player's body, knockback. Skeleton: keeps 8-14 m away, strafes, shoots an arrow every ~2 s with line of
+  sight; arrows are projectiles (gravity, stick in blocks for 20 s then vanish), hit a player for 2-4 damage.
+- `mobs.hitTest(a, b, radius)` -> mob or null (segment vs mob hitboxes, for hands/tools). `mobs.damage(id, amount, dir)`:
+  hp zombie 20, skeleton 16; knockback along dir; hurt flash; death anim then drops (zombie: 0-2 ROT_SCRAP; skeleton: 0-2
+  BONE, 0-2 ARROW) through a `onDrop(id, count, pos)` callback main gives (gameplay drops).
+- Hurting players: if the target is me -> onHurtMe(amount, fromPos); a remote player -> net.send('hurtme', ...) to them.
+- Sync over a code: host sends mob snapshots (~10 Hz: id, kind, pos, yaw, anim state, hp) + spawn/die/arrow events;
+  guests interpolate and draw only; guest hits go to the host as 'mobhit'. Host change -> new host takes over the mobs.
+- Sounds through audio.play(name, {pos}) with names C provides: 'zombie_groan', 'zombie_hurt', 'zombie_die',
+  'skeleton_rattle', 'skeleton_hurt', 'skeleton_die', 'bow_shoot', 'arrow_hit', 'mob_burn'.
+- `mobs.update(dt)`, `mobs.list` (for tests/debug), `mobs.dispose()`.
+
+## Health and fighting (C): gameplay + new health.js
+- Player health 20 (10 hearts) on the wrist board and laptop HUD; slow regen (1 per 4 s when not hurt for 8 s).
+  `gp.hurt(amount, fromPos)`: red flash around the view, haptic pulse both hands, hurt sound, knockback via
+  loco.velocity.addScaledVector(away, ...). Death at 0: drop the inventory where you died, a DEFEATED notice, respawn at
+  world.spawnPoint() after 3 s with full health (gp.onRespawn -> main teleports). Saved with the player.
+- Fighting: a hand strike (trigger held or not) whose knuckles move fast (> 2.5 m/s x S) through a mob (mobs.hitTest between
+  last and this frame's tip, radius 0.15*S) hits it: damage 1 bare hand (2 at full speed), tools: blade 4/5/6/8 by tier,
+  axe 3/4/5/7, pick/shovel 2/3/3/4; cooldown 0.35 s per hand; knockback along the swing; haptics. Laptop: left click on a
+  mob in the view ray (4 m) hits it.
+- Sounds (audio.js): the mob sound names above, plus 'player_hurt', 'player_die', all procedural and original.

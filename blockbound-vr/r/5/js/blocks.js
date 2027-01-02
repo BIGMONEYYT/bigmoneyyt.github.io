@@ -31,6 +31,7 @@ export const B = {
   // update 2: stations. Chests and furnaces have a front; one id per facing (f 0..3, see FACING below).
   BENCH: 31, CHEST: 32, CHEST_E: 33, CHEST_S: 34, CHEST_W: 35,
   FURNACE: 36, FURNACE_E: 37, FURNACE_S: 38, FURNACE_W: 39, FURNACE_LIT: 40, FURNACE_LIT_E: 41, FURNACE_LIT_S: 42, FURNACE_LIT_W: 43,
+  BED: 44, // update 5: tap it with the index trigger to make it your spawn point
 };
 // The way a block's front faces, by `facing`: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west).
 export const FACING = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
@@ -71,6 +72,7 @@ BLOCKS[B.MOSSY_COBBLE] = d({ name: 'Mossy Cobble', hardness: 8, tool: 'pick', ne
 BLOCKS[B.DEAD_BUSH] = d({ name: 'Dry Bush', solid: false, opaque: false, cross: true, hardness: 0.3, drop: null, tiles: all('dead_bush'), sound: 'grass' });
 BLOCKS[B.BASALT] = d({ name: 'Basalt', hardness: 9, tool: 'pick', needs: 1, tiles: { top: 'basalt_top', side: 'basalt', bottom: 'basalt_top' } });
 
+BLOCKS[B.BED] = d({ name: 'Bed', hardness: 2.5, tool: 'axe', bed: true, tiles: { top: 'bed_top', side: 'bed_side', bottom: 'planks' }, sound: 'wood' });
 BLOCKS[B.BENCH] = d({ name: 'Crafting Bench', hardness: 4, tool: 'axe', station: 'bench', tiles: { top: 'bench_top', side: 'bench_side', bottom: 'planks' }, sound: 'wood' });
 const FACE_SUFFIX = ['', '_E', '_S', '_W'];
 for (let f = 0; f < 4; f++) {

@@ -1,6 +1,7 @@
 // BLOCKBOUND items: what every id in an inventory is, how big its stack gets, how tools change digging, and how each item
 // looks in the hand, on the ground and on the HUD. Block items share their block id (1..254); other items start at 256.
-// Tools (256..271) are made by crafting (recipes.js); materials (272..277) come from ores, furnaces and the bench.
+// Tools (256..271) are made by crafting (recipes.js); materials (272..277) come from ores, furnaces and the bench;
+// 278..280 (Bone, Arrow, Rotten Scrap) are what night monsters leave behind (update 5).
 import * as THREE from 'three';
 import { BLOCKS, CROSS, LIQUID } from './blocks.js';
 
@@ -163,6 +164,46 @@ export const MATERIAL_ART = {
     '....mddd....',
     '.....dd.....',
     '............'], colours: { a: '#dffcf5', l: '#aef5e8', b: '#3fc7c0', m: '#2aa39c', d: '#1d7a82' } },
+  // update 5: what night monsters leave behind (our own art)
+  bone: { rows: [
+    '............',
+    '............',
+    '.kk......kk.',
+    'kabk....kabk',
+    'kabbkkkkkbbk',
+    '.kaaaaaaabk.',
+    '.kbbbbbbbck.',
+    'kbbckkkkkcck',
+    'kbck....kcck',
+    '.kk......kk.',
+    '............',
+    '............'], colours: { a: '#fffaf0', b: '#e6dbbd', c: '#b3a27a', k: '#5e5038' } },
+  arrow: { rows: [
+    '........llhm',
+    '.........hhm',
+    '.........shm',
+    '........sd.m',
+    '.......sd...',
+    '......sd....',
+    '.....sd.....',
+    '.ff.sd......',
+    'ff.sd.......',
+    'f.sdgg......',
+    '.kdgg.......',
+    'k.g.........'], colours: { l: '#c9d3dc', h: '#6f7f8e', m: '#3e4a57', s: '#c79a5e', d: '#8a5f32', f: '#d2572b', g: '#9c3a1c', k: '#553620' } },
+  scrap: { rows: [
+    '............',
+    '....kkk.....',
+    '..kkpbbkkk..',
+    '.kpppbgbbbk.',
+    '.kpbbggbsbbk',
+    'kpbbsbbbbgbk',
+    'kbbgbbpbbbck',
+    '.kbbbbbsbcck',
+    '.kcbgbbbcck.',
+    '..kccbcckk..',
+    '...kk.kk....',
+    '............'], colours: { p: '#c0928a', b: '#93705f', g: '#7f8f47', s: '#4a3428', c: '#64493a', k: '#3a2a20' } },
 };
 export const MATERIALS = [
   { id: 272, key: 'STICK', name: 'Stick', art: 'stick' },
@@ -171,11 +212,14 @@ export const MATERIALS = [
   { id: 275, key: 'IRON_INGOT', name: 'Iron Bar', art: 'bar', colours: { a: '#f6f3ec', b: '#cfcbc2', c: '#86827a', n: '#a7a39a' } },
   { id: 276, key: 'GOLD_INGOT', name: 'Gold Bar', art: 'bar', colours: { a: '#fff0a8', b: '#e7b43c', c: '#a0701b', n: '#c99528' } },
   { id: 277, key: 'GLINT_GEM', name: 'Glint Gem', art: 'gem' },
+  { id: 278, key: 'BONE', name: 'Bone', art: 'bone' },
+  { id: 279, key: 'ARROW', name: 'Arrow', art: 'arrow' },
+  { id: 280, key: 'ROT_SCRAP', name: 'Rotten Scrap', art: 'scrap', food: true }, // eaten in a later update
 ];
 for (const m of MATERIALS) {
   const art = MATERIAL_ART[m.art];
   I[m.key] = m.id;
-  ITEMS[m.id] = { id: m.id, key: m.key, name: m.name, kind: 'material', max: 64, tool: null, tier: 0, speed: 1, rows: art.rows, colours: m.colours || art.colours };
+  ITEMS[m.id] = { id: m.id, key: m.key, name: m.name, kind: 'material', max: 64, tool: null, tier: 0, speed: 1, rows: art.rows, colours: m.colours || art.colours, food: !!m.food };
 }
 export const MAT_VOXEL = 0.0125; // metres per art pixel for a material in the hand or on the ground
 

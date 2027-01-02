@@ -10,6 +10,7 @@ const DEFAULTS = {
   playerScale: 1.8,      // how much bigger than real life the player is: 1.8 makes a crouched ape about 2 blocks tall
   seed: 0,               // world seed, 0 = pick one on first start and keep it
   world: 'world1',       // save slot name of your own world
+  colour: '#7a4a2a',     // the player's body, arms and hands (hex); others see it in friends' worlds
   name: '',              // player name others see (auto 'APE####' on first start)
   mic: true,             // send my voice in friends' worlds
   voiceVol: 8,           // 0..10, how loud other players are

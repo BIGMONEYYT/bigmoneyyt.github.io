@@ -80,6 +80,56 @@ for (const fam of FAMILIES) {
   DEF['break_' + fam] = [0.6, 2, (d, sr, R) => { surface(d, sr, R, 0, fam, 1); for (let i = 0; i < 4; i++) surface(d, sr, R, 0.05 + i * 0.06 + R() * 0.03, fam, 0.55 - i * 0.1); grains(d, sr, R, 0.06, 0.4, 14, 0.12, 600, 3000); tone(d, sr, 0, { f0: 120, f1: 45, dur: 0.2, g: 0.6 }); }];
   DEF['place_' + fam] = [0.3, 2, (d, sr, R) => { tone(d, sr, 0, { f0: 150, f1: 70, dur: 0.1, g: 0.8 }); surface(d, sr, R, 0.003, fam, 0.75); }];
 }
+// ------------------------------------------------------------------ update 5: night monsters, fighting, getting hurt
+// A throaty voice: a soft buzz (a smoothed band-limited saw, pitch f0 -> f1 with a slow wobble and a little jitter) through
+// vowel formants that glide from `vowel` to `vowel2`, plus breath. growl adds a half-pitch rumble (a wet, tired throat).
+function voice(d, sr, R, t0, { f0 = 100, f1 = 80, dur = 1, a = 0.08, g = 1, vib = 4, vibD = 0.03, jitter = 0.01, growl = 0, breath = 0.15, vowel = [[500, 5, 1], [900, 6, 0.5]], vowel2 = null, tail = 0.35 }) {
+  const i0 = Math.floor(t0 * sr), n = Math.min(d.length - i0, Math.ceil(dur * sr)); if (n <= 0) return;
+  const src = new Float32Array(n); let ph = 0, jit = 0, half = false, lp = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, u = t / dur; if ((i & 127) === 0) jit = (R() * 2 - 1) * jitter;
+    const f = (f0 + (f1 - f0) * u) * (1 + vibD * Math.sin(2 * Math.PI * vib * t) + jit), dt = f / sr;
+    ph += dt; if (ph >= 1) { ph -= 1; half = !half; } // a band-limited saw (polyBLEP): cheap, soft-edged harmonics
+    let s = 2 * ph - 1; if (ph < dt) { const x = ph / dt; s -= x + x - x * x - 1; } else if (ph > 1 - dt) { const x = (ph - 1) / dt; s -= x * x + x + x + 1; }
+    lp += (s - lp) * 0.35; s = lp * 1.2;
+    if (growl) s *= 1 + growl * Math.sin(Math.PI * (ph + (half ? 1 : 0)));
+    const env = Math.min(1, t / a) * Math.min(1, (dur - t) / (dur * tail));
+    src[i] = (s * 0.5 + breath * (R() * 2 - 1)) * env * env;
+  }
+  const c = new Float64Array(5), to = vowel2 || vowel;
+  for (let j = 0; j < vowel.length; j++) {
+    const [fa, q, amp] = vowel[j], fb = (to[j] || vowel[j])[0]; let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < n; i++) {
+      if ((i & 63) === 0) coefs('bp', fa + (fb - fa) * (i / n), q, sr, c);
+      const w = src[i], y = c[0] * w + c[1] * x1 + c[2] * x2 + c[3] * y1 + c[4] * y2; x2 = x1; x1 = w; y2 = y1; y1 = y;
+      d[i0 + i] += y * amp * g;
+    }
+  }
+}
+// a hollow bone knock: short high modes and a dry tick (skeletons)
+const clack = (d, sr, R, t, g = 1) => { const m = 0.9 + R() * 0.25; burst(d, sr, R, t, { f: 3400 * m, q: 1.6, dur: 0.007, g: 0.5 * g }); modes(d, sr, t, [[1250 * m, 0.035, 0.45], [2380 * m, 0.022, 0.3], [3650 * m, 0.012, 0.16]], g); tone(d, sr, t, { f0: 420 * m, f1: 300 * m, dur: 0.02, g: 0.2 * g }); };
+// a soft body blow: a low thump and a muffled slap
+const thump = (d, sr, R, t, g = 1) => { tone(d, sr, t, { f0: 135, f1: 58, dur: 0.1, g: 1 * g }); burst(d, sr, R, t, { f: 650, type: 'lp', q: 0.7, dur: 0.07, g: 0.8 * g, tint: 2 }); burst(d, sr, R, t, { f: 1100, q: 0.8, a: 0.002, dur: 0.03, g: 0.35 * g }); };
+Object.assign(DEF, {
+  zombie_groan: [1.5, 3, (d, sr, R) => { const p = 0.85 + R() * 0.3; voice(d, sr, R, 0, { f0: 92 * p, f1: 74 * p, dur: 1.35, a: 0.25, vib: 2.6 + R(), vibD: 0.05, jitter: 0.02, growl: 0.45, breath: 0.22, vowel: [[430, 5, 1], [820, 6, 0.55], [2300, 8, 0.08]], vowel2: [[560, 5, 1], [980, 6, 0.5], [2400, 8, 0.06]], tail: 0.5 }); }],
+  zombie_hurt: [0.5, 3, (d, sr, R) => { const p = 0.9 + R() * 0.2; voice(d, sr, R, 0.01, { f0: 150 * p, f1: 96 * p, dur: 0.42, a: 0.02, vib: 7, vibD: 0.04, growl: 0.5, breath: 0.3, vowel: [[620, 4, 1], [1150, 5, 0.5]], tail: 0.6 }); thump(d, sr, R, 0, 0.5); }],
+  zombie_die: [1.4, 2, (d, sr, R) => { voice(d, sr, R, 0, { f0: 118, f1: 52, dur: 1.15, a: 0.04, vib: 3, vibD: 0.05, growl: 0.55, breath: 0.25, vowel: [[650, 4, 1], [1100, 5, 0.5]], vowel2: [[380, 5, 1], [700, 6, 0.4]], tail: 0.55 }); thump(d, sr, R, 1.0, 0.7); grains(d, sr, R, 1.0, 0.25, 8, 0.08, 800, 2400); }],
+  skeleton_rattle: [0.7, 3, (d, sr, R) => { let t = 0.01; for (let i = 0; i < 7; i++) { clack(d, sr, R, t, 0.5 + R() * 0.5); t += 0.035 + R() * 0.06; } }],
+  skeleton_hurt: [0.5, 3, (d, sr, R) => { burst(d, sr, R, 0, { f: 4200, q: 1, dur: 0.012, g: 0.6 }); clack(d, sr, R, 0.002, 1); for (let i = 0; i < 4; i++) clack(d, sr, R, 0.05 + i * 0.045 + R() * 0.02, 0.7 - i * 0.12); tone(d, sr, 0.01, { f0: 520, f1: 380, dur: 0.12, g: 0.25, glide: -1 }); }],
+  skeleton_die: [1.4, 2, (d, sr, R) => {
+    for (const [t0, g0] of [[0, 1], [0.06, 0.8], [0.13, 0.7], [0.21, 0.6]]) { let t = t0, gap = 0.2 + R() * 0.06, g = g0; while (t < 1.25 && g > 0.06) { clack(d, sr, R, t, g); t += gap; gap *= 0.72; g *= 0.8; } }
+    tone(d, sr, 0.3, { f0: 200, f1: 110, dur: 0.09, g: 0.5 }); }], // the skull lands
+  bow_shoot: [0.5, 3, (d, sr, R) => { const p = 0.95 + R() * 0.1; tone(d, sr, 0, { f0: 236 * p, f1: 200 * p, dur: 0.26, a: 0.001, g: 0.55 }); tone(d, sr, 0, { f0: 470 * p, f1: 400 * p, dur: 0.12, a: 0.001, g: 0.18 }); burst(d, sr, R, 0.005, { f: 700, f2: 2600, q: 1.2, a: 0.012, dur: 0.2, g: 0.45, tint: 1 }); }],
+  arrow_hit: [0.45, 3, (d, sr, R) => {
+    tone(d, sr, 0, { f0: 280, f1: 125, dur: 0.06, g: 0.8 }); burst(d, sr, R, 0, { f: 950, type: 'lp', dur: 0.04, g: 0.6, tint: 1 }); burst(d, sr, R, 0, { f: 3000, q: 1.5, dur: 0.008, g: 0.35 });
+    const i0 = Math.floor(0.01 * sr), n = Math.min(d.length - i0, Math.floor(0.3 * sr)), f = 310 + R() * 40, w = 24 + R() * 6; // the shaft quivering
+    for (let i = 0; i < n; i++) { const t = i / sr; d[i0 + i] += Math.sin(2 * Math.PI * f * t) * (0.5 + 0.5 * Math.sin(2 * Math.PI * w * t)) * Math.exp(-t * 13) * 0.22; } }],
+  mob_burn: [0.9, 2, (d, sr, R) => { burst(d, sr, R, 0, { f: 3200, type: 'hp', q: 0.6, a: 0.06, dur: 0.75, g: 0.22 }); grains(d, sr, R, 0.02, 0.8, 26, 0.3, 1400, 5200, 'bp', 3); burst(d, sr, R, 0, { f: 320, type: 'lp', a: 0.08, dur: 0.5, g: 0.35, tint: 2 }); }],
+  player_hurt: [0.4, 3, (d, sr, R) => { const p = 0.92 + R() * 0.16; voice(d, sr, R, 0.005, { f0: 155 * p, f1: 112 * p, dur: 0.26, a: 0.012, vib: 6, vibD: 0.02, breath: 0.35, vowel: [[660, 4, 1], [1120, 5, 0.45]], tail: 0.6 }); thump(d, sr, R, 0, 0.55); }],
+  player_die: [1.3, 1, (d, sr, R) => { voice(d, sr, R, 0, { f0: 165, f1: 82, dur: 0.95, a: 0.03, vib: 4.5, vibD: 0.03, breath: 0.3, vowel: [[640, 4, 1], [1100, 5, 0.45]], vowel2: [[390, 5, 1], [760, 6, 0.4]], tail: 0.5 }); thump(d, sr, R, 0.78, 0.8); grains(d, sr, R, 0.78, 0.3, 10, 0.08, 700, 2500); }],
+  punch_mob: [0.3, 3, (d, sr, R) => { thump(d, sr, R, 0, 1); pat(d, sr, R, 0.001, 0.5); }],
+});
+export const MOB_SOUNDS = ['zombie_groan', 'zombie_hurt', 'zombie_die', 'skeleton_rattle', 'skeleton_hurt', 'skeleton_die', 'bow_shoot', 'arrow_hit', 'mob_burn', 'player_hurt', 'player_die', 'punch_mob'];
 // seamless loops: name -> [seconds, builder(d, sr, R, len)]; the tail past len is cross-faded over the head
 export const LOOPS = {
   wind: [7, (d, sr, R) => {
@@ -118,7 +168,8 @@ export const LOOPS = {
   underwater: [5, (d, sr, R) => { const n = d.length; let l = 0; for (let i = 0; i < n; i++) { const w = R() * 2 - 1; l = (l + 0.015 * w) / 1.015; d[i] = l * 4 * (0.8 + 0.2 * Math.sin(i / sr * 1.7)); } bubbles(d, sr, R, 0.2, n / sr - 0.5, 10, 0.05, 200, 600); }],
 };
 export const SOUND_NAMES = [...Object.keys(DEF), ...Object.keys(LOOPS)];
-const PEAK = { click: 0.45, pop: 0.6, splash: 0.34, stroke: 0.26, slap_water: 0.3 };
+const PEAK = { click: 0.45, pop: 0.6, splash: 0.34, stroke: 0.26, slap_water: 0.3,
+  zombie_groan: 0.4, zombie_hurt: 0.42, zombie_die: 0.44, skeleton_rattle: 0.36, skeleton_hurt: 0.4, skeleton_die: 0.4, bow_shoot: 0.38, arrow_hit: 0.4, mob_burn: 0.28, player_hurt: 0.5, player_die: 0.5, punch_mob: 0.55 };
 
 // Renders one sound's variants (or a loop) at sample rate sr. Pure: node tests call it directly.
 export function render(name, sr, seed = 1) {
@@ -138,7 +189,7 @@ function normalise(d, peak) { let p = 0; for (let i = 0; i < d.length; i++) { if
 export const volumeGain = (v) => { v = Math.max(0, Math.min(10, +v || 0)); return v <= 0 ? 0 : Math.pow(v / 10, 1.7) * 1.3; };
 
 // first-heard sounds first, long loops last
-const ORDER = [...FAMILIES.map((f) => 'slap_' + f), 'click', 'pop', ...FAMILIES.map((f) => 'dig_' + f), ...FAMILIES.map((f) => 'break_' + f), ...FAMILIES.map((f) => 'place_' + f), 'splash', 'stroke', 'open', 'close', 'wind', 'birds', 'crickets', 'waves', 'drips', 'underwater'];
+const ORDER = [...FAMILIES.map((f) => 'slap_' + f), 'click', 'pop', ...FAMILIES.map((f) => 'dig_' + f), ...FAMILIES.map((f) => 'break_' + f), ...FAMILIES.map((f) => 'place_' + f), 'splash', 'stroke', 'open', 'close', 'punch_mob', 'player_hurt', 'zombie_groan', 'zombie_hurt', 'skeleton_rattle', 'skeleton_hurt', 'arrow_hit', 'bow_shoot', 'zombie_die', 'skeleton_die', 'mob_burn', 'player_die', 'wind', 'birds', 'crickets', 'waves', 'drips', 'underwater'];
 
 export function createAudio() {
   let ctx = null, out = null, dry = null, vol = volumeGain(settings.get('volume') ?? 7), cam = null, turn = 0, queueT = 0;

@@ -185,6 +185,21 @@ const PAINT = {
   },
   basalt: (t) => { const P = pal('#34373d', '#3e4248', '#494d54', '#53575e', '#5e626a'); const n = t.noise(4); const seams = [0, 4 + Math.floor(t.r() * 2), 9 + Math.floor(t.r() * 2), 13]; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = seams.includes(x), r = seams.includes(x - 1); t.set(x, y, s ? hex('#26282d') : P[Math.max(0, Math.min(4, Math.round(1.5 + (n[y * S + x] - 0.5) * 2 + (r ? 1.4 : 0) + (t.r() - 0.5) * 0.7)))]); } for (let i = 0; i < 4; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); t.stroke(x, y, 2, 1, 0, hex('#26282d')); } },
   basalt_top: (t) => { const vo = t.voronoi(5), P = pal('#3e4248', '#494d54', '#53575e', '#5e626a'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const c = vo.at(x, y); t.set(x, y, c.d2 - c.d1 < 1 ? hex('#25272c') : P[Math.max(0, Math.min(3, Math.floor(c.v * 3 + (-(c.ox + c.oy) / 8) + 0.5)))]); } },
+  // ---- update 5: the bed (our own design: a wooden frame, a patchwork quilt and a plump pillow)
+  bed_top: (t) => {
+    const Q = [hex('#b8503a'), hex('#d9a441'), hex('#5f8f3a'), hex('#4f79a8')], n = t.noise(6);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = Q[((x >> 2) + (y >> 2) * 3) & 3], k = 0.9 + n[y * S + x] * 0.16; t.set(x, y, q.map((v) => v * k)); if ((x & 3) === 0 || (y & 3) === 0) t.set(x, y, q.map((v) => v * 0.72)); }
+    for (let y = 1; y <= 4; y++) for (let x = 2; x <= 13; x++) { const e = y === 1 || y === 4 || x === 2 || x === 13; t.set(x, y, e ? hex('#d8cdb6') : hex('#f4efe2').map((v) => v * (0.94 + t.r() * 0.06))); }
+    for (let i = 0; i < S; i++) { t.set(i, 0, hex('#8a5a32')); t.set(i, 15, hex('#6a4424')); t.set(0, i, hex('#8a5a32')); t.set(15, i, hex('#6a4424')); }
+  },
+  bed_side: (t) => {
+    const W = pal('#a9783f', '#b5834c', '#9e6f3a'), n = t.noise(8);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) t.set(x, y, W[(x >> 2) % 3].map((v) => v * (0.92 + n[y * S + x] * 0.14)));
+    for (let x = 0; x < S; x++) for (let y = 0; y <= 5; y++) { const q = [hex('#b8503a'), hex('#d9a441'), hex('#5f8f3a'), hex('#4f79a8')][(x >> 2) & 3]; t.set(x, y, q.map((v) => v * (y === 5 ? 0.6 : 0.95 - y * 0.03))); }
+    for (let x = 0; x < S; x++) { t.set(x, 6, hex('#5a3a1e')); t.set(x, 11, hex('#5a3a1e')); }
+    for (const x of [0, 1, 14, 15]) for (let y = 6; y < S; y++) t.set(x, y, hex('#6a4424'));
+    for (let y = 12; y < S; y++) for (let x = 2; x < 14; x++) t.set(x, y, hex('#2b1b10'));
+  },
   // ---- update 2 stations (our own designs: a carpenter's bench, a banded strongbox, a brick kiln)
   bench_top: (t) => {
     const W = pal('#c99a5f', '#bd8d54', '#b1824a', '#d4a66c'), n = t.noise(8);

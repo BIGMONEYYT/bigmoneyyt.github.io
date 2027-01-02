@@ -24,6 +24,7 @@ const cellId = (c) => (typeof c === 'number' ? c : c && c.count > 0 ? c.id | 0 :
 const G = {
   log: [B.OAK_LOG, B.PINE_LOG],
   planks: [B.PLANKS],
+  flower: [B.BLOOM_RED, B.BLOOM_GOLD],
   stick: [ITEM.STICK],
   sand: [B.SAND],
   furnaceStone: [B.COBBLE, B.MOSSY_COBBLE, B.BASALT],
@@ -40,6 +41,7 @@ function shapeless(name, items, id, count = 1) { RECIPES.push({ name, shaped: fa
 shapeless('planks', ['log'], B.PLANKS, 4);
 shaped('sticks', ['P', 'P'], { P: 'planks' }, ITEM.STICK, 4);
 shaped('crafting bench', ['PP', 'PP'], { P: 'planks' }, B.BENCH, 1);
+shaped('bed', ['FFF', 'PPP'], { F: 'flower', P: 'planks' }, B.BED, 1); // a wooden frame with a mattress stuffed with blooms
 shaped('sandstone', ['SS', 'SS'], { S: 'sand' }, B.SANDSTONE, 1);
 shaped('chest', ['PPP', 'P.P', 'PPP'], { P: 'planks' }, B.CHEST, 1);
 shaped('furnace', ['CCC', 'C.C', 'CCC'], { C: 'furnaceStone' }, B.FURNACE, 1);

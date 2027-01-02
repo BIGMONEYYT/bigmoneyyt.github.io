@@ -27,6 +27,16 @@
 //   hands.curl(side)          -> { index, grip, thumb } the drawn finger curls (smoothed, hold included), read only
 //   hands.dispose()           take it out of the scene and free what it owns (update 3: other players come and go)
 //
+// Update 4: colour and body.
+//   createHands({ scene, loco, input, body, colour })
+//     body    optional body.js createBody() result: the arms start at body.shoulders() and bend "down and out" in the
+//             body's frame, so they stay attached when you lean or lie down. Call body.update() before hands.update().
+//             Without it the shoulders are estimated from the head as before.
+//     colour  '#rrggbb' (default DEFAULT_COLOUR). All the model's colours are shades of it.
+//   hands.setColour(hex)      tints both hands and arms (the player's grey hand file becomes that colour; pads and
+//                             fingertip ends a little darker; the built-in paw keeps a lighter palm, dark nails)
+//   Each createHands() has its own material now (other players each have their colour); the geometry stays shared.
+//
 // Update 3: other players (remote.js) use the same model. createHands({ scene, loco, input, remote: true }) with a
 // loco-shaped object ({ scale, head, headRotation, rotation, left/right: { last, rotation } }) and an input-shaped one
 // ({ left/right: { fingers } }) filled from their received pose. Remote hands share one geometry and one material, and
@@ -76,10 +86,17 @@ const THUMB_OPEN = new THREE.Vector3(-0.12, -0.6, -0.79).normalize(), THUMB_SHUT
 export const FIST = new THREE.Vector3(-0.016, -0.036, 0);      // anchor origin (right hand, model units)
 export const KNUCKLES = new THREE.Vector3(0.008, -0.064, -0.002); // tip(): the front of the closed fist (model units)
 
+// Update 4: every colour of the hands and arms is a SHADE (a grey multiplier) of the player's own colour
+// (hands.setColour, material colour), so one colour tints hands and arms together and the shapes still read:
+// a lighter palm, dark nails and crease stripes, a little variation in the fur.
+export const DEFAULT_COLOUR = '#7a4a2a';
+const shade = (k) => new THREE.Color(k, k, k);
 const COL = {
-  palm: new THREE.Color('#c9a590'), back: new THREE.Color('#9d7a69'), nail: new THREE.Color('#2a2220'), crease: new THREE.Color('#4a3129'),
-  furA: new THREE.Color('#6a4226'), furB: new THREE.Color('#7e5130'), furC: new THREE.Color('#54331e'),
+  palm: shade(1.5), back: shade(1.18), nail: shade(0.28), crease: shade(0.5),
+  furA: shade(0.9), furB: shade(1.0), furC: shade(0.8),
 };
+// the player's own hand file: its parts in these shades (the file is one grey; it becomes the player's colour)
+const GLB_SHADE = { hand: 1.0, pad: 0.84, join: 0.9, end: 0.82, wrist: 0.95 };
 
 // bones of one side (the left side's are these + PER)
 export const BONES = { hand: 0, f0: 1, f1: 4, thumb: 7, fore: 9, upper: 10, per: 11 };
@@ -353,7 +370,9 @@ export function buildGlbHandModel(glb, { armColour = 'fur' } = {}) {
   const tris = [], handCol = new THREE.Color(), v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), vn = new THREE.Vector3();
   const one = (b) => [[b, 1]];
   const addPart = (p, bone, what) => {
-    role.set(p.name, what); const c = new THREE.Color().setRGB(p.color[0], p.color[1], p.color[2]); handCol.copy(c);
+    role.set(p.name, what); handCol.setRGB(p.color[0], p.color[1], p.color[2]);
+    const k = /pad/i.test(p.name) ? GLB_SHADE.pad : /join/i.test(p.name) ? GLB_SHADE.join : /_end\b|end$/i.test(p.name) ? GLB_SHADE.end : p === wristPart ? GLB_SHADE.wrist : GLB_SHADE.hand;
+    const c = shade(k);
     const P = p.position, N = p.normal, I = p.index, pcen = centre(box([p]));
     for (let t = 0; t + 2 < I.length; t += 3) {
       let a = I[t], b = I[t + 1], d = I[t + 2];
@@ -388,7 +407,7 @@ export function buildGlbHandModel(glb, { armColour = 'fur' } = {}) {
     [Lt - 0.018, 1.33, blend(BN.fore, BN.upper, 0.25), 1], [Lt + 0.006, 1.36, blend(BN.fore, BN.upper, 0.55), 1], [Lt + 0.03, 1.4, blend(BN.fore, BN.upper, 0.85), 1],
     [Lt + 0.09, 1.45, one(BN.upper), 1], [Lt + 0.16, 1.52, one(BN.upper), 1], [Lt + GLB_LU - 0.04, 1.62, one(BN.upper), 1], [Lt + GLB_LU, 1.5, one(BN.upper), 1],
   ];
-  const furCol = (i, k) => armColour === 'match' ? handCol.clone().multiplyScalar(0.92 + 0.08 * hash(i * 13 + k * 29)) : ARM_FUR[Math.floor(hash(i * 13 + k * 29 + 7) * 3)].clone().multiplyScalar(0.93 + 0.14 * hash(i * 31 + k * 5));
+  const furCol = (i, k) => armColour === 'match' ? shade(0.92 + 0.08 * hash(i * 13 + k * 29)) : ARM_FUR[Math.floor(hash(i * 13 + k * 29 + 7) * 3)].clone().multiplyScalar(0.93 + 0.14 * hash(i * 31 + k * 5));
   const rp = R.map(([y, f]) => ring.map((q) => new THREE.Vector3(ringC.x + q.x * f, ringC.y + y, ringC.z + q.z * f)));
   const emit = (p, w, inside, color, mask) => { e1.subVectors(p[1], p[0]); e2.subVectors(p[2], p[0]); n.crossVectors(e1, e2); const cen = p[0].clone().add(p[1]).add(p[2]).multiplyScalar(1 / 3); if (n.dot(cen.sub(inside)) < 0) { p = [p[0], p[2], p[1]]; w = [w[0], w[2], w[1]]; } tris.push({ p, w, color, mask }); };
   const ns = ring.length;
@@ -489,15 +508,23 @@ function handMaterial(hide) {
   mat.customProgramCacheKey = () => 'blockbound-hands-2';
   return mat;
 }
-let remoteMat = null; // shared by every other player's hands; its cut is off (radius 0)
-export function remoteHandMaterial() { return remoteMat || (remoteMat = handMaterial({ centre: { value: new THREE.Vector3(0, -1e6, 0) }, radius: { value: 0 } })); }
+// '#rrggbb' / 'rrggbb' / '#rgb' -> '#rrggbb', else null
+export function cleanHex(hex) {
+  const t = String(hex ?? '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{6}$/i.test(t)) return '#' + t.toLowerCase();
+  if (/^[0-9a-f]{3}$/i.test(t)) return '#' + t.split('').map((c) => c + c).join('').toLowerCase();
+  return null;
+}
 
-export function createHands({ scene, loco, input, remote = false }) {
+export function createHands({ scene, loco, input, remote = false, body = null, colour = DEFAULT_COLOUR }) {
   const { geo, inverses, model } = handGeometry();
   const glb = model.rig === 'glb', NB = model.per, BN = model.bones;
-  // The arm is cut away near the eyes, so you never look into your own shoulder.
+  // The arm is cut away near the eyes, so you never look into your own shoulder (not for other players: radius 0).
   const hide = { centre: { value: new THREE.Vector3(0, -1e6, 0) }, radius: { value: 0 } };
-  const mat = remote ? remoteHandMaterial() : handMaterial(hide);
+  // Each pair of hands has its own material (update 4: its own colour); the shader program is shared.
+  const mat = handMaterial(hide);
+  const setColour = (hex) => { const c = cleanHex(hex); if (c) mat.color.set(c); return !!c; };
+  setColour(colour) || setColour(DEFAULT_COLOUR);
   // Bones are not in the scene: their world matrices are written here every frame.
   const bones = Array.from({ length: NB * 2 }, () => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; return b; });
   const skeleton = new THREE.Skeleton(bones, inverses.map((m) => m.clone()));
@@ -508,7 +535,7 @@ export function createHands({ scene, loco, input, remote = false }) {
 
   const M = new THREE.Matrix4(), P = new THREE.Matrix4(), T = new THREE.Matrix4(), Q = new THREE.Quaternion(), tq = new THREE.Quaternion(), q1 = new THREE.Quaternion();
   const sc = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), v1 = new THREE.Vector3(), d1 = new THREE.Vector3(), d2 = new THREE.Vector3();
-  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), NEG_Y = new THREE.Vector3(0, -1, 0);
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), down = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0), NEG_Y = new THREE.Vector3(0, -1, 0);
   const u = new THREE.Vector3(), e = new THREE.Vector3(), o = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), W = new THREE.Vector3();
   const qOpen = new THREE.Quaternion().setFromUnitVectors(NEG_Y, THUMB_OPEN);
   let visible = true;
@@ -573,10 +600,16 @@ export function createHands({ scene, loco, input, remote = false }) {
   // the body, never in across it. Straight (stretched if need be) whenever the wrist is at or past the arm's reach.
   function arm(h, S, dt) {
     const s = h.s;
-    fwd.set(0, 0, -1).applyQuaternion(loco.headRotation); fwd.y = 0;
-    if (fwd.lengthSq() < 1e-4) { fwd.set(0, 0, -1).applyQuaternion(loco.rotation); fwd.y = 0; }
-    fwd.normalize(); right.crossVectors(fwd, UP).normalize();
-    h.shoulder.copy(loco.head).addScaledVector(right, s * ARM.shoulder[0] * S).addScaledVector(UP, ARM.shoulder[1] * S).addScaledVector(fwd, -ARM.shoulder[2] * S);
+    if (body && body.ready) {
+      // update 4: the shoulder is on the body (which leans and lies down with you); "down and out" is the body's
+      body.shoulders(h.side === 'left' ? h.shoulder : null, h.side === 'left' ? null : h.shoulder);
+      fwd.copy(body.frame.fwd); right.copy(body.frame.right); down.copy(body.frame.up).negate();
+    } else {
+      fwd.set(0, 0, -1).applyQuaternion(loco.headRotation); fwd.y = 0;
+      if (fwd.lengthSq() < 1e-4) { fwd.set(0, 0, -1).applyQuaternion(loco.rotation); fwd.y = 0; }
+      fwd.normalize(); right.crossVectors(fwd, UP).normalize(); down.set(0, -1, 0);
+      h.shoulder.copy(loco.head).addScaledVector(right, s * ARM.shoulder[0] * S).addScaledVector(UP, ARM.shoulder[1] * S).addScaledVector(fwd, -ARM.shoulder[2] * S);
+    }
     h.wrist.set(model.wrist.x * s, model.wrist.y, model.wrist.z).applyMatrix4(h.root.matrix);
     u.subVectors(h.wrist, h.shoulder); const d = u.length(); if (d > 1e-6) u.multiplyScalar(1 / d); else u.set(0, -1, 0);
     // the player's own reach: grows at once to a longer straight arm, drifts slowly back toward what it sees
@@ -588,11 +621,11 @@ export function createHands({ scene, loco, input, remote = false }) {
     if (h.straight) h.elbow.copy(h.shoulder).addScaledVector(u, d / 2);
     else {
       // bend direction: down and out, a little back; any part of it toward the body (inward) is taken out
-      o.copy(right).multiplyScalar(s); e.set(0, -1, 0).addScaledVector(o, 0.9).addScaledVector(fwd, -0.25);
+      o.copy(right).multiplyScalar(s); e.copy(down).addScaledVector(o, 0.9).addScaledVector(fwd, -0.25);
       e.addScaledVector(u, -e.dot(u));
       X.copy(o).addScaledVector(u, -o.dot(u)); const ol = X.length();
       if (ol > 1e-3) { X.multiplyScalar(1 / ol); const kk = e.dot(X); if (kk < 0) e.addScaledVector(X, -kk); }
-      if (e.lengthSq() < 1e-8) { if (ol > 1e-3) e.copy(X); else e.set(0, -1, 0).addScaledVector(u, u.y); }
+      if (e.lengthSq() < 1e-8) { if (ol > 1e-3) e.copy(X); else e.copy(down).addScaledVector(u, -u.dot(down)); }
       e.normalize();
       h.elbow.copy(h.shoulder).addScaledVector(u, d / 2).addScaledVector(e, Math.sqrt(Math.max(0, half * half - d * d / 4)));
     }
@@ -638,8 +671,11 @@ export function createHands({ scene, loco, input, remote = false }) {
     arm(s) { const h = s === 'left' ? L : R; return { shoulder: h.shoulder, elbow: h.elbow, wrist: h.wrist, reach: h.reach * (loco.scale || 1), straight: h.straight }; },
     hold(s, amount) { (s === 'left' ? L : R).hold = Math.max(0, Math.min(1, +amount || 0)); },
     setVisible(b) { visible = !!b; mesh.visible = visible; L.root.visible = R.root.visible = visible; },
+    setColour,                 // update 4: '#rrggbb' tints both hands and arms (the player's hand file too)
+    get colour() { return mat.color; },
+    body,
     curl(s) { return (s === 'left' ? L : R).curl; },
-    dispose() { scene.remove(mesh); scene.remove(L.root); scene.remove(R.root); skeleton.dispose(); if (!remote) mat.dispose(); },
+    dispose() { scene.remove(mesh); scene.remove(L.root); scene.remove(R.root); skeleton.dispose(); mat.dispose(); },
     _hide: hide, _bones: bones, _model: model,
   };
 }
