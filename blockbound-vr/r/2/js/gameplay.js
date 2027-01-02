@@ -447,12 +447,30 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     if (d) changed = inventory.cycle(d > 0 ? 1 : -1) || changed;
     if (changed) selectionChanged();
   }
+  // A quick tap of the right index trigger (pressed and let go within TAP.time with no dig strike in between) throws one
+  // of the held item a few steps ahead of you. Holding the trigger while swinging still digs, as before. Laptop: G.
+  const TAP = { time: 0.28, ahead: 0.55, speed: 4.2, up: 2.2, delay: 2.0 };
+  let tapStart = -1, gWas = false;
+  function tapToDrop() {
+    const r = btn.right;
+    if (r.trigDown) tapStart = time;
+    let go = false;
+    if (!r.trig && tapStart >= 0) { go = time - tapStart <= TAP.time && last.right < tapStart && !input.screen; tapStart = -1; }
+    const g = !!(input.screen && input.keys && input.keys.has && input.keys.has('KeyG')); if (g && !gWas) go = true; gWas = g;
+    if (!go || panels.isOpen) return;
+    const slot = inventory.selected, st = inventory.slots[slot]; if (!st || !(st.count > 0)) return;
+    const id = st.id; inventory.remove(slot, 1);
+    const S = scale(), f = _b.set(0, 0, -1).applyQuaternion(loco.headRotation); f.y = Math.max(-0.2, f.y); f.normalize();
+    _a.copy(loco.head).addScaledVector(f, TAP.ahead * S); _a.y -= 0.25 * S;
+    const v = _c.copy(f).multiplyScalar(TAP.speed * Math.sqrt(S)); v.y += TAP.up;
+    drops.spawn(id, 1, _a, v, TAP.delay); sound.play('pop', { pos: _a, gain: 0.35, rate: 0.7 });
+  }
   function dropStack(s) { if (!s) return; _a.set(0, 0, -0.4 * scale()).applyQuaternion(loco.headRotation).add(loco.head); drops.spawn(s.id, s.count, _a, _b.set(0, 1, 0), 1.5); }
   function dropStacks(list) { if (Array.isArray(list)) for (const s of list) dropStack(s); else dropStack(list); }
 
   function update(dt) {
     if (!(dt > 0)) return; time += dt; if (!loaded) load();
-    readButtons(); trackHands(dt);
+    readButtons(); trackHands(dt); tapToDrop();
     const screen = !!input.screen, S = scale();
     if (typeof (input.right || {}).bDown === 'boolean') tabPressed = false; // the input maps Tab to B itself
     if (btn.right.bDown || tabPressed) inventoryButton('right'); else if (btn.left.bDown) inventoryButton('left');
