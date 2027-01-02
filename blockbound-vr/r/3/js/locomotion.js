@@ -37,6 +37,8 @@ const PREFAB = { // values read out of the original Gorilla Rig prefab
   velocityHistorySize: 8, maxArmLength: 1.5, unStickDistance: 1, velocityLimit: 0.4,
   maxJumpSpeed: 8.64, jumpMultiplier: 1.1, minimumRaycastDistance: 0.05, // prefab 7.2; raised 1.2x Dec 31 with the gains below
   defaultSlideFactor: 0.03, defaultPrecision: 0.995,
+  skin: 0.003,      // contact margin of head and body (m)
+  trackJump: 0.6,   // a head that moves further than this in one frame is a tracking jump, not motion (m)
   headRadius: 0.15, bodyRadius: 0.15, bodyHeight: 0.5, bodyDown: 0.24, bodyBack: 0.06, gravity: 9.81,
   // m_Material is empty on both colliders: Unity's default physics material, friction 0.6 and no bounce.
   friction: 0.6,
@@ -56,6 +58,18 @@ const PREFAB = { // values read out of the original Gorilla Rig prefab
   slipPush: 2.75, slipKeepMin: 0.1,
 };
 export const GAINS = PREFAB;
+
+// Player size (update 2): the player is S times their real size (settings.playerScale; main.js feeds loco the tracked
+// poses times S and scales the rig). setScale(S) scales every length the movement uses by S, every speed by S (hand
+// motion is S times faster for the same real swing) and the jump caps by sqrt(S) (jump height grows with S under the
+// same gravity). Gravity, the water's drawn surface and the precisions don't change. S = 1 is exactly the old tuning.
+const SCALED = {
+  len: ['maxArmLength', 'unStickDistance', 'minimumRaycastDistance', 'headRadius', 'bodyRadius', 'bodyHeight', 'bodyDown', 'bodyBack',
+    'floatAbove', 'bodyBelow', 'skin', 'trackJump'],
+  speed: ['velocityLimit', 'pushFrom', 'pushFull', 'pushCap', 'strokeFrom', 'strokeCap'],
+  root: ['maxJumpSpeed'],
+  inverse: ['buoyK', 'dragQ', 'stroke'], // per metre, per m/s, per (m/s)^2
+};
 
 export class Locomotion {
   constructor(collider, options = {}) {
@@ -88,6 +102,21 @@ export class Locomotion {
     this._body = new Vector3(); this._bodyPrev = new Vector3(); this._shown = new Vector3(); this._clock = 0; this._lerp = false;
     this._simHead = new Vector3(0, 1.5, 0); this._simHeadRotation = new Quaternion();
     this._q = new Quaternion(); this._surface = null; this._surfaceNormal = new Vector3(0, 1, 0);
+    this.scale = 1; this._base = {}; this._set = {};
+    for (const g in SCALED) for (const k of SCALED[g]) this._base[k] = this._set[k] = this[k];
+  }
+  // The player's size (1 = real size). Lengths x S, speeds x S, jump caps x sqrt(S). A tuning field changed by hand
+  // since the last call is taken as the new size-1 value.
+  setScale(S) {
+    S = +S; if (!(S > 0) || !Number.isFinite(S)) S = 1;
+    const r = Math.sqrt(S);
+    for (const g in SCALED) for (const k of SCALED[g]) {
+      if (this[k] !== this._set[k]) this._base[k] = g === 'len' || g === 'speed' ? this[k] / this.scale : g === 'root' ? this[k] / Math.sqrt(this.scale) : this[k] * this.scale;
+      const b = this._base[k];
+      this[k] = this._set[k] = g === 'len' || g === 'speed' ? b * S : g === 'root' ? b * r : b / S;
+    }
+    this.scale = S;
+    return this;
   }
   // hand.last: collided world position (draw the hand here). hand.rotation: world rotation of the controller.
   // hand.surface: this hand's own record of what it last touched { type, id, slip, x, y, z } (x, y, z = the block).
@@ -170,7 +199,7 @@ export class Locomotion {
   step(realDt) {
     if (!(realDt > 0)) return;
     if (!this.ready) this.resetHistories();
-    if (realDt > 0.25 || this.localHead.distanceToSquared(this._lastLocalHead) > 0.36) {
+    if (realDt > 0.25 || this.localHead.distanceToSquared(this._lastLocalHead) > this.trackJump * this.trackJump) {
       // A long hitch or a tracking jump. Treating it as arm motion would fling the player.
       this.recentre(); return;
     }
@@ -237,7 +266,7 @@ export class Locomotion {
   }
   // Coulomb friction at everything already being touched: normal impulse first, then up to 0.6 of it sideways.
   _contacts() {
-    const col = this.collider, skin = 0.003, L = col._list, v = this.velocity; col._listN = 0;
+    const col = this.collider, skin = this.skin, L = col._list, v = this.velocity; col._listN = 0;
     const head = this._shapes(); col.gather(this._s0, this._s1, this.bodyRadius + skin); col.gather(head, head, this.headRadius + skin);
     let n = col._listN; if (!n) return;
     for (let i = 1; i < n; i++) { const c = L[i]; let j = i; while (j && L[j - 1].depth < c.depth) { L[j] = L[j - 1]; j--; } L[j] = c; } // deepest first

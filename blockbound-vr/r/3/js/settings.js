@@ -7,8 +7,12 @@ const DEFAULTS = {
   viewDistance: 5,       // chunks in each direction (Quest 3: 5, laptop can go higher)
   shadows: true,         // sun shadows near the player
   vignette: false,       // comfort only
+  playerScale: 1.8,      // how much bigger than real life the player is: 1.8 makes a crouched ape about 2 blocks tall
   seed: 0,               // world seed, 0 = pick one on first start and keep it
-  world: 'world1',       // save slot name
+  world: 'world1',       // save slot name of your own world
+  name: '',              // player name others see (auto 'APE####' on first start)
+  mic: true,             // send my voice in friends' worlds
+  voiceVol: 8,           // 0..10, how loud other players are
 };
 const values = { ...DEFAULTS };
 const listeners = new Map();

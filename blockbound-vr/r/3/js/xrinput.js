@@ -9,9 +9,12 @@
 //     triggerDown, triggerUp, gripDown, gripUp, aDown, bDown   true for the one frame it was pressed / released
 //     stickFlick                   -1 / +1 for the one frame the stick was flicked left / right past 0.7 (else 0)
 //     connected, regained          tracked now; tracking came back this frame (call loco.resetHand)
-//     fingers {index, grip, thumb} 0..1 curl for the hand model (smoothed)
+//     fingers {index, grip, thumb} 0..1 curl for the hand model (smoothed): index follows the trigger, grip the grip,
+//                                  thumb bends when A/B or the stick is touched (0.8) or pressed (1), less on the thumb rest
+//     touch {trigger, a, b, stick, rest}  xr-standard touch sensors (true while the finger is on it, pressed included)
+//     stickPressed                 the thumbstick is clicked in
 //   input.turnAxis                 right stick x (snap/smooth turn). The left stick never moves or turns the player.
-//   input.menuPressed              one frame: left MENU button or Y
+//   input.menuPressed              one frame: the left MENU button only (Y opens the backpack since update 2); laptop M
 //   input.aim {pos, quat, ok}      pointing ray, rig space, -Z forward: right controller ray in VR, the head on the laptop
 //   input.aimLeft {pos, quat, ok}  left controller ray (VR only)
 //   input.hotbarDelta              laptop: mouse wheel steps this frame (+1 = next slot). Always 0 in VR (use stickFlick / A).
@@ -33,6 +36,7 @@ const makeHand = (side) => ({
   trigger: 0, grip: 0, stick: { x: 0, y: 0 }, a: false, b: false,
   triggerDown: false, triggerUp: false, gripDown: false, gripUp: false, aDown: false, bDown: false, stickFlick: 0,
   connected: false, regained: false, fingers: { index: 0.15, grip: 0.15, thumb: 0.15 }, lost: 0,
+  touch: { trigger: false, a: false, b: false, stick: false, rest: false }, stickPressed: false,
   _t: false, _g: false, _a: false, _b: false, _f: 0,
 });
 // Edge flags from this frame's raw values.
@@ -45,10 +49,10 @@ function edges(h, trigger, grip, a, b, sx) {
 }
 
 // The left controller's MENU button. Quest 3 reports it at 12, Quest 2 at 7 of exactly 8. On any longer list 7 is a
-// touch sensor, so it must not count. Y (5) does the same job in case a browser keeps MENU to itself.
+// touch sensor, so it must not count. Y (5) is NOT the menu (update 3): it opens the backpack / the station.
 export function menuDown(b) {
   const on = (i) => !!(b[i] && b[i].pressed);
-  return (b.length >= 13 ? on(12) : b.length === 8 ? on(7) : false) || on(5);
+  return b.length >= 13 ? on(12) : b.length === 8 ? on(7) : false;
 }
 
 // Grip-space quaternion that makes the drawn hand (hands.js, tune included) point its fingers along `fingers` with the
@@ -110,6 +114,7 @@ export class XRInput extends BaseInput {
     if (!pose) { // asleep, out of view or unpaired: leave the hand where it was, let go of everything
       h.lost += dt; if (h.lost > LOST_AFTER) h.connected = false;
       h.stick.x = h.stick.y = 0; edges(h, 0, 0, false, false, 0);
+      const t = h.touch; t.trigger = t.a = t.b = t.stick = t.rest = false; h.stickPressed = false;
       return;
     }
     if (!h.connected) h.regained = true;
@@ -118,14 +123,17 @@ export class XRInput extends BaseInput {
     h.pos.copy(pose.transform.position);
     const pad = src.gamepad, f = h.fingers, k = Math.min(1, dt * 18);
     let index = 0.2, grip = 0.2, thumb = 0.2, tv = 0, gv = 0, a = false, b = false, sx = 0, sy = 0;
+    const tc = h.touch; tc.trigger = tc.a = tc.b = tc.stick = tc.rest = false; h.stickPressed = false;
     if (pad && !src.hand) {
-      const bt = pad.buttons, on = (i) => bt[i] && (bt[i].touched || bt[i].pressed);
+      const bt = pad.buttons, on = (i) => !!(bt[i] && (bt[i].touched || bt[i].pressed)), down = (i) => !!(bt[i] && bt[i].pressed);
       tv = bt[0] ? bt[0].value : 0; gv = bt[1] ? bt[1].value : 0;
       a = !!(bt[4] && bt[4].pressed); b = !!(bt[5] && bt[5].pressed); // xr-standard: 4 is A or X, 5 is B or Y
       const ax = pad.axes; if (ax.length >= 4) { sx = ax[2]; sy = ax[3]; } else if (ax.length >= 2) { sx = ax[0]; sy = ax[1]; }
       index = Math.max(tv, on(0) ? 0.35 : 0.08);
       grip = Math.max(gv, 0.12);
-      thumb = bt[3] && bt[3].pressed ? 1 : on(3) || on(4) || on(5) || on(6) ? 0.75 : 0.1;
+      // xr-standard: 3 thumbstick, 4 A/X, 5 B/Y, 6 thumb rest (a touch sensor on Quest)
+      tc.trigger = on(0); tc.stick = on(3); tc.a = on(4); tc.b = on(5); tc.rest = on(6); h.stickPressed = down(3);
+      thumb = down(3) || down(4) || down(5) ? 1 : tc.stick || tc.a || tc.b ? 0.8 : tc.rest ? 0.45 : 0.1;
     } else if (src.hand) { // hand tracking: pinch is the trigger, a fist is the grip
       const pinch = this._joints(src.hand, frame, refSpace, 'thumb-tip', 'index-finger-tip'), fist = this._joints(src.hand, frame, refSpace, 'wrist', 'middle-finger-tip');
       if (pinch > 0) tv = clamp01((0.045 - pinch) / 0.03);
@@ -248,7 +256,9 @@ export class ScreenInput extends BaseInput {
       // buttons: right trigger = mouse left, right grip = mouse right, A = R, B = Tab
       const right = i === 1, tv = right && this.buttons[0] ? 1 : 0, gv = right && this.buttons[1] ? 1 : 0;
       edges(hand, tv, gv, right && k.has('KeyR'), right && k.has('Tab'), 0);
-      hand.fingers.index = tv ? 0.95 : gv ? 0.9 : 0.2; hand.fingers.grip = gv || tv ? 0.95 : 0.2; hand.fingers.thumb = gv || tv ? 0.8 : 0.2;
+      const face = right && (k.has('KeyR') || k.has('Tab'));
+      hand.fingers.index = tv ? 0.95 : gv ? 0.9 : 0.2; hand.fingers.grip = gv || tv ? 0.95 : 0.2; hand.fingers.thumb = face ? 1 : gv || tv ? 0.8 : 0.2;
+      hand.touch.trigger = !!tv; hand.touch.a = right && k.has('KeyR'); hand.touch.b = right && k.has('Tab');
       hand.regained = false;
     }
     return true;

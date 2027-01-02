@@ -12,7 +12,7 @@ export function ambienceGains(env, out = {}) {
   out.crickets = 0.26 * (1 - env.day) * (CRICKETS[env.biome] ?? 0.5) * open * u;
   out.waves = 0.42 * env.sea * open * u;
   out.drips = 0.38 * env.cave * u;
-  out.underwater = env.under ? 0.5 : 0;
+  out.underwater = env.under ? 0.24 : 0; // a low hush, not a roar (update 2: was 0.5)
   return out;
 }
 

@@ -1,11 +1,16 @@
 // BLOCKBOUND VR: boot, landing page, frame loop.
 import * as THREE from 'three';
 import { settings } from './settings.js';
-import { createWorld } from './world.js';
+import { createWorld, seedFromCode } from './world.js';
+import { createStations } from './stations.js';
+import { createSync } from './sync.js';
+import { createNet, autoName, cleanCode } from './net.js';
+import { createVoice } from './voice.js';
+import { createRemotes, capturePose } from './remote.js';
 import { VoxelCollider } from './voxelcollider.js';
 import { Locomotion } from './locomotion.js';
 import { XRInput, ScreenInput } from './xrinput.js';
-import { createHands } from './hands.js';
+import { createHands, loadHandModel } from './hands.js';
 import { createAudio } from './audio.js';
 import { createGameplay } from './gameplay.js';
 
@@ -50,35 +55,81 @@ function showNotice(text, seconds = 4, bad = false) {
 window.__oopsVR = (m) => showNotice('SOMETHING BROKE\n' + String(m).slice(0, 40), 9, true);
 
 // ---------------------------------------------------------------- game objects
-let world, collider, hands, audio, gameplay, xrInput, screenInput, input; const loco = new Locomotion(null);
+let world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, xrInput, screenInput, input, code = null, travelling = false; const loco = new Locomotion(null);
 let ready = false, xrOK = false, started = false, entering = false, offered = false, paused = false, recentre = false, snapReady = true, last = 0, spawned = false;
 
 async function boot() {
   const bar = (p, text) => { $('bar').style.width = (p * 100).toFixed(0) + '%'; $('vrText').textContent = text || 'LOADING ' + Math.floor(p * 100) + '%'; };
   bar(0.02);
-  let seed = settings.get('seed'); if (!seed) { seed = (Math.random() * 0x7fffffff) | 0 || 1; settings.set('seed', seed); }
-  if (params.get('seed')) seed = (parseInt(params.get('seed'), 10) | 0) || seed;
   audio = quietly(createAudio());
-  world = await createWorld({ scene, renderer, camera, seed, saveName: settings.get('world') + ':' + seed, settings, onProgress: (p) => bar(0.05 + p * 0.5) });
-  collider = new VoxelCollider(world); loco.collider = collider;
+  if (!settings.get('name')) settings.set('name', autoName());
+  net = createNet({ getProfile: () => ({ name: settings.get('name'), scale: scale() }) });
+  await net.init();
+  voice = createVoice({ net, audio, settings }); remotes = createRemotes({ scene, net });
+  net.on('host', () => { if (stations && stations.setAuthority) stations.setAuthority(!code || net.isHost); });
+  await loadHandModel(); // the player's own hand (assets/player_hand.glb); the built-in paw if it can't load
   xrInput = new XRInput(); input = xrInput;
   hands = createHands({ scene, loco, input: inputProxy });
-  gameplay = createGameplay({ scene, camera, world, loco, hands, input: inputProxy, audio, settings });
-  loco.onTouch = (...a) => gameplay.onTouch(...a);
-  // Start where the player left off, otherwise on dry land near the middle of the world.
-  const saved = gameplay.load();
-  const start = saved && saved.head ? saved.head : world.spawnPoint();
-  startAt = { head: start.clone(), yaw: saved ? saved.yaw || 0 : 0 };
-  bar(0.6, 'BUILDING THE WORLD');
-  await world.ready(Math.floor(start.x), Math.floor(start.z), 2);
-  world.update(0, start); // begin streaming the rest while the page waits
-  placePlayer();
+  // ?code=XXXX in the link goes straight into that friends' world.
+  const want = cleanCode(params.get('code'));
+  if (params.get('code') && !want) say("That world code won't work, so you're in your own world.", true);
+  await enterWorld(want, (p) => bar(0.05 + p * 0.55), () => bar(0.6, 'BUILDING THE WORLD'));
   expose();
   bar(1, ''); ready = true; $('bar').style.width = '0';
   await checkXR();
   document.body.classList.add('ready');
   renderer.setAnimationLoop(frame);
   offer();
+}
+// One world: your own (code null) or a friends' world by code. Each keeps its own blocks, chests, time of day, and
+// your own spot and pack in it (gameplay saves the player by world.saveName).
+async function enterWorld(newCode, onProgress = () => {}, onBuild = () => {}) {
+  code = newCode || null;
+  let seed, saveName;
+  if (code) { seed = seedFromCode(code); saveName = 'code:' + code; }
+  else {
+    seed = settings.get('seed'); if (!seed) { seed = (Math.random() * 0x7fffffff) | 0 || 1; settings.set('seed', seed); }
+    if (params.get('seed')) seed = (parseInt(params.get('seed'), 10) | 0) || seed;
+    saveName = settings.get('world') + ':' + seed;
+  }
+  world = await createWorld({ scene, renderer, camera, seed, saveName, settings, onProgress });
+  if (world.setEditor && net.me && net.me.id) world.setEditor(net.me.id);
+  collider = new VoxelCollider(world); loco.collider = collider; applyScale();
+  stations = createStations(world); if (stations.setAuthority) stations.setAuthority(!code || net.isHost);
+  gameplay = createGameplay({ scene, camera, world, loco, hands, input: inputProxy, audio, settings, stations, travel, net, code });
+  loco.onTouch = (...a) => gameplay.onTouch(...a);
+  if (code) { net.join(code); sync = createSync({ world, stations, net }); } else { if (net.state !== 'offline') net.leave(); sync = null; }
+  // Start where the player left off in this world, otherwise on dry land near its middle.
+  const saved = gameplay.load();
+  const start = saved && saved.head ? saved.head : world.spawnPoint();
+  startAt = { head: start.clone(), yaw: saved ? saved.yaw || 0 : 0 };
+  onBuild();
+  await world.ready(Math.floor(start.x), Math.floor(start.z), 2);
+  world.update(0, start);
+  placePlayer();
+  if (window.__dig && window.__dig.THREE) expose();
+}
+function saveAll() { if (travelling) return; try { if (gameplay) gameplay.save(); if (world) world.save(); } catch (e) { console.warn('save', e); } }
+// The WORLDS board (menu button) calls this: { code } for a friends' world, { solo: true } for your own.
+async function travel(to) {
+  if (travelling) return false;
+  const next = to && to.solo ? null : cleanCode(to && to.code);
+  if (!(to && to.solo) && !next) return false;
+  if (next === code) return true;
+  travelling = true; showNotice(next ? 'JOINING ' + next : 'BACK TO YOUR WORLD', 0);
+  try {
+    if (sync) { sync.dispose(); sync = null; }
+    const g = gameplay; gameplay = null; g.dispose({ save: true });
+    if (stations && stations.dispose) stations.dispose();
+    await world.dispose(); // waits for the last edits to be written
+    await enterWorld(next);
+    showNotice(next ? 'WORLD ' + next : 'YOUR WORLD', 3);
+    return true;
+  } catch (e) {
+    console.error(e); showNotice("COULDN'T SWITCH WORLDS", 5, true);
+    try { if (!gameplay) await enterWorld(null); } catch (e2) { console.error(e2); }
+    return false;
+  } finally { travelling = false; }
 }
 let startAt = null;
 // Puts the head at the saved/spawn spot. A saved spot inside a block (the world changed) moves up until it is clear.
@@ -88,7 +139,7 @@ function placePlayer() {
     const a = world.getBlock(Math.floor(h.x), Math.floor(h.y), Math.floor(h.z)), b = world.getBlock(Math.floor(h.x), Math.floor(h.y - 1), Math.floor(h.z));
     if (!isSolid(a) && !isSolid(b)) break; h.y += 1;
   }
-  loco.localHead.set(0, 1.2, 0); loco.teleport(h, startAt.yaw); spawned = true;
+  loco.localHead.set(0, 1.2 * scale(), 0); loco.teleport(h, startAt.yaw); spawned = true;
 }
 const isSolid = (id) => collider.solid ? collider.solid(id) : id !== 0 && id !== 8;
 
@@ -110,15 +161,15 @@ async function checkXR() {
 const XR_INIT = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'bounded-floor'] };
 async function enter(session) {
   audio.unlock(); const wake = () => audio.unlock(); session.addEventListener('selectstart', wake); session.addEventListener('squeezestart', wake);
-  session.addEventListener('end', () => { gameplay.save(); world.save(); document.body.classList.remove('playing'); started = false; entering = false; $('vr').disabled = false; $('vrText').textContent = 'BACK INTO VR'; say('You left the headset view. Your world is saved.'); setTimeout(fit, 50); });
-  session.addEventListener('visibilitychange', () => { paused = session.visibilityState !== 'visible'; if (!paused) recentre = true; else { gameplay.save(); world.save(); } });
+  session.addEventListener('end', () => { saveAll(); document.body.classList.remove('playing'); started = false; entering = false; $('vr').disabled = false; $('vrText').textContent = 'BACK INTO VR'; say('You left the headset view. Your world is saved.'); setTimeout(fit, 50); });
+  session.addEventListener('visibilitychange', () => { paused = session.visibilityState !== 'visible'; if (!paused) recentre = true; else { saveAll(); } });
   await renderer.xr.setSession(session); renderer.xr.getReferenceSpace().addEventListener('reset', () => { recentre = true; });
   try { if (session.supportedFrameRates && [...session.supportedFrameRates].includes(72)) await session.updateTargetFrameRate(72); } catch { /* keep the headset's rate */ }
   begin(xrInput);
 }
 async function play() {
   if (!ready || started || entering) return; if (params.has('screen')) { screenTest(); return; } if (!xrOK) return;
-  audio.unlock(); entering = true; $('vr').disabled = true;
+  audio.unlock(); Promise.resolve().then(() => voice.start()).catch(() => {}); entering = true; $('vr').disabled = true;
   try { await enter(await navigator.xr.requestSession('immersive-vr', XR_INIT)); } catch (e) { $('vr').disabled = false; say("Couldn't start VR: " + e.message, true); } finally { entering = false; }
 }
 $('page').addEventListener('click', play);
@@ -129,20 +180,22 @@ async function offer() {
   if (renderer.xr.isPresenting || started || entering) { session.end().catch(() => {}); return; }
   entering = true; $('vr').disabled = true; try { await enter(session); } catch (e) { $('vr').disabled = false; say("Couldn't start VR: " + e.message, true); } finally { entering = false; }
 }
-function screenTest() { if (!ready || started) return; audio.unlock(); begin(screenInput ||= new ScreenInput(canvas)); document.body.classList.add('screen'); canvas.focus(); }
+function screenTest() { if (!ready || started) return; audio.unlock(); try { voice.start(); } catch { /* voice is optional */ } begin(screenInput ||= new ScreenInput(canvas)); document.body.classList.add('screen'); canvas.focus(); }
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyQ' && document.body.classList.contains('screen') && started) { document.body.classList.remove('screen', 'playing'); started = false; gameplay.save(); world.save(); if (document.pointerLockElement) document.exitPointerLock(); }
+  if (e.code === 'KeyQ' && document.body.classList.contains('screen') && started) { document.body.classList.remove('screen', 'playing'); started = false; saveAll(); if (document.pointerLockElement) document.exitPointerLock(); }
   else if (e.code === 'KeyS' && !started && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) screenTest();
 });
 function begin(which) { input = which; camera.rotation.set(0, 0, 0); document.body.classList.add('playing'); started = true; paused = false; recentre = true; last = 0; }
-addEventListener('pagehide', () => { try { gameplay.save(); world.save(); } catch { /* best effort */ } });
-document.addEventListener('visibilitychange', () => { if (document.hidden && gameplay) { gameplay.save(); world.save(); } });
+addEventListener('pagehide', () => { saveAll(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); });
 
 // ---------------------------------------------------------------- one step of the game
 function feed(dt, frame) {
   const ok = input.sample(frame, frame ? renderer.xr.getReferenceSpace() : null, dt); if (!ok) return false;
-  loco.localHead.copy(input.head.pos); loco.localHeadRotation.copy(input.head.quat);
-  for (const s of ['left', 'right']) { loco[s].local.copy(input[s].pos); loco[s].localRotation.copy(input[s].quat); }
+  // The player is S times their real size (settings.playerScale): every tracked position grows by S around the floor origin.
+  const S = scale();
+  loco.localHead.copy(input.head.pos).multiplyScalar(S); loco.localHeadRotation.copy(input.head.quat);
+  for (const s of ['left', 'right']) { loco[s].local.copy(input[s].pos).multiplyScalar(S); loco[s].localRotation.copy(input[s].quat); }
   if (input.setSwimming) input.setSwimming(!!loco.inWater); // the laptop's fake arms do strokes in water
   return true;
 }
@@ -159,13 +212,25 @@ function step(dt, frame) {
     if (recentre) { recentre = false; if (loco.ready) loco.recentre(); else loco.resetHistories(); }
     if (input.left.regained) loco.resetHand(loco.left); if (input.right.regained) loco.resetHand(loco.right);
     turn(dt);
-    if (groundReady()) loco.step(dt); else { loco.velocity.set(0, 0, 0); loco.recentre(); }
+    if (!travelling && groundReady()) loco.step(dt); else { loco.velocity.set(0, 0, 0); loco.recentre(); }
   }
   applyRig();
 }
-function applyRig() { rig.position.copy(loco.position); rig.quaternion.copy(loco.rotation); if (!renderer.xr.isPresenting) { camera.position.copy(loco.localHead); camera.quaternion.copy(loco.localHeadRotation); } rig.updateMatrixWorld(true); }
+function applyRig() {
+  rig.position.copy(loco.position); rig.quaternion.copy(loco.rotation); rig.scale.setScalar(scale()); // in the headset the camera's own pose is in real metres: the rig's scale makes it S times bigger
+  if (!renderer.xr.isPresenting) { camera.position.copy(loco.localHead).multiplyScalar(1 / scale()); camera.quaternion.copy(loco.localHeadRotation); }
+  rig.updateMatrixWorld(true);
+}
+function scale() { const s = +settings.get('playerScale'); return s >= 0.5 && s <= 3 ? s : 1.8; }
+function applyScale() { if (loco.setScale) loco.setScale(scale()); }
+settings.on('playerScale', () => { applyScale(); if (loco.ready) loco.recentre(); });
 function present(dt) {
-  world.update(dt, loco.head); hands.update(dt); gameplay.update(dt);
+  if (travelling) { hands.update(dt); return; }
+  world.update(dt, loco.head); hands.update(dt);
+  if (stations && stations.update) stations.update(dt);
+  gameplay.update(dt);
+  if (sync) sync.update(dt);
+  try { net.sendPose(capturePose(loco, hands)); remotes.update(dt); voice.update(camera, remotes.headOf); } catch (e) { if (!present.said) { present.said = true; console.warn('net', e); } }
   const u = shell.material.uniforms, want = settings.get('vignette') ? Math.min(1, loco.velocity.length() / 6) : 0;
   u.ring.value += (want - u.ring.value) * Math.min(1, dt * 8); u.water.value = world.underwater(loco.head) ? 1 : 0; shell.visible = u.ring.value > 0.02 || u.water.value > 0;
   audio.setListener(camera);
@@ -177,12 +242,12 @@ function frame(t, xrFrame) {
   if (started) {
     if (renderer.xr.isPresenting && !xrFrame) return;
     try { step(dt, xrFrame); present(Math.min(dt, 0.1)); } catch (e) { console.error(e); if (!frame.said) { frame.said = true; window.__oops && window.__oops(String(e && e.stack || e)); window.__oopsVR(e && e.message || e); } }
-  } else if (spawned) { world.update(Math.min(dt, 0.1), loco.head); rig.position.copy(loco.head); camera.position.set(0, 0, 0); camera.rotation.set(-0.12, (t / 1000) * 0.03, 0); } // the landing page shows the world slowly turning behind it
+  } else if (spawned && !travelling) { world.update(Math.min(dt, 0.1), loco.head); rig.position.copy(loco.head); rig.scale.setScalar(1); camera.position.set(0, 0, 0); camera.rotation.set(-0.12, (t / 1000) * 0.03, 0); } // the landing page shows the world slowly turning behind it
   renderer.render(scene, camera);
 }
 
 function expose() {
-  Object.assign(window.__dig, { THREE, renderer, scene, camera, rig, loco, world, collider, hands, audio, gameplay, settings, input: () => input, begin, screenTest,
+  Object.assign(window.__dig, { THREE, renderer, scene, camera, rig, loco, world, collider, hands, audio, gameplay, stations, sync, net, voice, remotes, settings, travel, input: () => input, begin, screenTest, get code() { return code; },
     step(dt = 1 / 72, xrFrame = null) { step(dt, xrFrame); present(dt); }, render() { renderer.render(scene, camera); } });
   Object.defineProperty(window.__dig, 'state', { get() { return { started, paused, pos: loco.head.toArray(), xr: renderer.xr.isPresenting, fps: window.__fps, stats: world.stats }; } });
 }

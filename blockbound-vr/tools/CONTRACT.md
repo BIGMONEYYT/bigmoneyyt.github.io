@@ -231,3 +231,60 @@ never inward across the body. Scaled by loco.scale. One or two draw calls.
 ## Swim sound (C)
 Strokes/splashes were weird and too loud: much quieter, softer (low-passed water swish, no harsh burst), rate-limited,
 no slap + splash + stroke stacking on one hand entry.
+
+# UPDATE 3 (Jan 2): world codes with friends (no public lobbies), saved per code
+Release folder r/3 (copy of r/2). Edit ONLY r/3. Player's words: "make it so there is no public lobbies, but there's a
+section where there's a button, like your menu button, you can click and you can join a code, and that code will be like a
+world, and you can play with your friends, and every code, like whatever you do in the world, gets saved. If you and your
+friend leave the code and they join the same code the next day, everything you guys did will be the same, and you'll spawn
+in the same area."
+No server or account exists: peer-to-peer with PeerJS (vendored r/3/vendor/peerjs.min.js, public PeerJS signalling +
+the STUN/TURN list GUTSWING uses), exactly like GUTSWING's net.js/voice.js (gutswing/r/10/js). Saving without a server:
+EVERY player keeps a full copy of a code's world on their own device (IndexedDB), and when players meet the copies are
+merged (last writer wins per cell by timestamp), so whoever comes back first has everything.
+
+## Worlds
+- Solo world (default, as now): saveName 'world1:<seed>'. Code world: code = 4..8 chars from GUTSWING's CODE_CHARS
+  (cleanCode/randomCode), seed = stable hash of the code, saveName 'code:<CODE>'. Each world keeps its own edits, block data,
+  time of day, player position/facing and inventory (gameplay's player save is already keyed by saveName).
+- Switching world happens in place (no page reload, stays in VR): main saves, disposes gameplay + world, builds the new
+  ones, waits for chunks, places the player at their saved spot for that world (else the world's spawn), fades in.
+
+## Menu button (C)
+Left controller MENU button (input.menuPressed; laptop M) opens the WORLDS panel (same poke/ray interaction as the other
+panels, our own look): shows the current world (MY WORLD or CODE XXXX + players online), a keypad (CODE_CHARS) with the
+typed code, JOIN, NEW CODE (random), MY WORLD (back to solo), LEAVE, a list of recently joined codes (tap to rejoin).
+Calls `main.travel({ code })` / `main.travel({ solo: true })` (main passes a `travel` function into createGameplay).
+
+## Net (B): r/3/js/net.js + voice.js + remote.js
+`createNet({ getProfile })` -> net: join(code) / leave(); state 'offline'|'connecting'|'online'; isHost; me {id,name};
+peers Map; events via net.on(type, fn): 'roster', 'state', 'message' (type, data, fromId); net.send(type, data, toId?) (host
+relays, reliable ordered JSON for world traffic); poses unreliable at ~20 Hz (binary like GUTSWING: head + both hands pos/quat
++ fingers, in world space, plus scale). Host = whoever holds the room peer id 'blockbound-1-<CODE>'; if the host leaves,
+another player takes over within a few seconds without losing the world. Max 8 players. Auto names like GUTSWING
+(e.g. 'APE' + 4 digits) saved in settings.name.
+voice.js: GUTSWING's proximity voice (spatial, mute), mic asked on the flat page (PLAY tap) like GUTSWING.
+remote.js: other players drawn with B's hands/arms model (posed from the received head + hands) plus an original blocky
+ape head and a small chest/shoulders block (NO legs), name tag above, scaled by their scale. Smooth interpolation.
+
+## World sync (A): world.js / store.js / new sync.js
+- Every edit carries a timestamp t (ms, Date.now() of the editor, plus player id tie-break). Store keeps t per changed cell
+  and per blockData entry (so merges are possible). `world.setBlock(x,y,z,id, { remote, t })`: remote edits apply without
+  re-broadcasting; onChange listeners get (x,y,z,old,new,cleared, meta{remote,t}).
+- `createSync({ world, stations, net })`: on join, guests send the host a compact digest of their edits per chunk
+  (count + newest t + hash); the host sends back whatever is newer and asks for what the guest has newer; the host keeps the
+  merged result and everyone ends with the same world. After that every local edit and blockData change is sent live; the
+  host orders them. Large worlds go in chunks over several frames (no 1-second freezes). Furnaces tick only on the host
+  (stations.setAuthority(bool)); chest/furnace panels send their changes as blockData updates.
+- Time of day: host's value wins.
+
+## Drops and panels over the net (C)
+- Drops: a broken block's drop is spawned by the breaker and announced (drop id, item, pos, vel); pickups are claimed
+  from the host (first claim wins) so an item can't be picked up twice. Thrown items the same.
+- Chest/furnace panels: two people can look at one chest; changes go through stations + blockData sync; a panel redraws
+  when its station changes.
+- HUD: small 'CODE XXXX · 3 players' line on the wrist board while in a code world.
+
+## Main (lead)
+Creates net once; passes net + travel into gameplay; wires sync; calls remote.update and voice.update each frame;
+?code=XXXX in the link joins that code on load.

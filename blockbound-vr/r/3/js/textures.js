@@ -185,7 +185,118 @@ const PAINT = {
   },
   basalt: (t) => { const P = pal('#34373d', '#3e4248', '#494d54', '#53575e', '#5e626a'); const n = t.noise(4); const seams = [0, 4 + Math.floor(t.r() * 2), 9 + Math.floor(t.r() * 2), 13]; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = seams.includes(x), r = seams.includes(x - 1); t.set(x, y, s ? hex('#26282d') : P[Math.max(0, Math.min(4, Math.round(1.5 + (n[y * S + x] - 0.5) * 2 + (r ? 1.4 : 0) + (t.r() - 0.5) * 0.7)))]); } for (let i = 0; i < 4; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); t.stroke(x, y, 2, 1, 0, hex('#26282d')); } },
   basalt_top: (t) => { const vo = t.voronoi(5), P = pal('#3e4248', '#494d54', '#53575e', '#5e626a'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const c = vo.at(x, y); t.set(x, y, c.d2 - c.d1 < 1 ? hex('#25272c') : P[Math.max(0, Math.min(3, Math.floor(c.v * 3 + (-(c.ox + c.oy) / 8) + 0.5)))]); } },
+  // ---- update 2 stations (our own designs: a carpenter's bench, a banded strongbox, a brick kiln)
+  bench_top: (t) => {
+    const W = pal('#c99a5f', '#bd8d54', '#b1824a', '#d4a66c'), n = t.noise(8);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = 0.93 + n[y * S + x] * 0.14 + (t.r() < 0.1 ? -0.06 : 0); t.set(x, y, W[(y >> 2) % 4].map((v) => v * k)); }
+    for (let i = 0; i < S; i++) { t.set(i, 0, hex('#e3bb82')); t.set(0, i, hex('#e3bb82')); t.set(i, 15, hex('#6a4424')); t.set(15, i, hex('#6a4424')); }
+    // the carved 3x3 grid: a dark groove with a lit lower-right lip
+    for (const g of [5, 10]) for (let i = 1; i < 15; i++) { t.set(g, i, hex('#5a3a1e')); t.set(g + 1, i, hex('#e0b57b')); t.set(i, g, hex('#5a3a1e')); t.set(i, g + 1, hex('#e0b57b')); }
+    for (const g of [5, 10]) for (const h of [5, 10]) t.set(g, h, hex('#3e2713'));
+    // brass corner pins and a pencil mark
+    for (const [x, y] of [[2, 2], [13, 2], [2, 13], [13, 13]]) { t.set(x, y, hex('#e7b43c')); t.set(x + 1, y + 1, hex('#a0721c')); }
+    t.stroke(7, 8, 3, 1, 0, hex('#4b3a2c'));
+    for (let i = 0; i < 3; i++) { const x = 1 + Math.floor(t.r() * 13), y = 1 + Math.floor(t.r() * 13); if (x !== 5 && x !== 10 && y !== 5 && y !== 10) t.set(x, y, hex('#8f6437')); }
+  },
+  bench_side: (t) => {
+    const P = pal('#a9783f', '#b5834c', '#9e6f3a'), n = t.noise(8);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = 0.92 + n[y * S + x] * 0.15; t.set(x, y, P[(x >> 2) % 3].map((v) => v * k)); if (x % 4 === 0 && y > 2) t.set(x, y, hex('#7a522b')); }
+    // thick tabletop lip
+    for (let x = 0; x < S; x++) { t.set(x, 0, hex('#e3bb82')); t.set(x, 1, hex('#c4935a')); t.set(x, 2, hex('#5a3a1e')); }
+    // a mallet hanging from a peg
+    t.set(3, 4, hex('#3e2713'));
+    for (let x = 1; x <= 5; x++) { t.set(x, 5, hex('#cfc9bd')); t.set(x, 6, hex('#8e8b84')); t.set(x, 7, hex('#5a5853')); }
+    for (let y = 8; y <= 11; y++) { t.set(3, y, hex('#d9b07a')); t.set(4, y, hex('#6a4424')); }
+    // a bow saw: wooden frame with a toothed blade
+    for (let x = 8; x <= 14; x++) t.set(x, 4, hex('#6a4424'));
+    for (let y = 4; y <= 9; y++) { t.set(8, y, hex('#6a4424')); t.set(14, y, hex('#6a4424')); }
+    for (let x = 9; x <= 13; x++) { t.set(x, 8, hex('#d5d2ca')); t.set(x, 9, (x & 1) ? hex('#8f8b82') : hex('#f6f3ec')); }
+    t.stroke(11, 5, 3, 0, 1, hex('#e7b43c')); // the twine twist
+    // apron rail and legs with the dark space under the bench
+    for (let x = 0; x < S; x++) { t.set(x, 12, hex('#c4935a')); t.set(x, 13, hex('#7a522b')); }
+    for (let y = 14; y < S; y++) for (let x = 0; x < S; x++) { const leg = x <= 2 || x >= 13; t.set(x, y, leg ? (x === 0 || x === 13 ? hex('#a9783f') : hex('#7a522b')) : hex('#2b1d11')); }
+  },
+  chest_top: (t) => chestBoards(t, true, false),
+  chest_side: (t) => chestBoards(t, false, false),
+  chest_front: (t) => chestBoards(t, false, true),
+  furnace_top: (t) => {
+    kilnBricks(t);
+    // a round chimney grate in the middle
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const r = Math.hypot(x - 7.5, y - 7.5);
+      if (r < 4.9 && r >= 3.9) t.set(x, y, x + y < 15 ? hex('#b2a89c') : hex('#4a433d'));
+      else if (r < 3.9) t.set(x, y, (x === 6 || x === 9 || y === 6 || y === 9) ? hex('#6f6760') : hex('#1a1613'));
+    }
+  },
+  furnace_side: (t) => kilnBricks(t),
+  furnace_front: (t) => kilnFront(t, false),
+  furnace_front_lit: (t) => kilnFront(t, true),
 };
+
+// Banded strongbox: dark stained boards, two iron straps with rivets, a lid seam, and on the front a round brass lock.
+function chestBoards(t, top, lock) {
+  const P = pal('#93622f', '#86582a', '#9f6c36', '#7b4f25'), n = t.noise(8);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = 0.9 + n[y * S + x] * 0.18 + (t.r() < 0.1 ? -0.07 : 0); t.set(x, y, P[Math.floor(y / 4) % 4].map((v) => v * k)); }
+  if (top) for (const y of [3, 7, 11]) for (let x = 0; x < S; x++) t.set(x, y, hex('#5a3a1c'));
+  else {
+    for (let x = 0; x < S; x++) { t.set(x, 9, hex('#5a3a1c')); t.set(x, 5, hex('#2e1d0e')); t.set(x, 6, hex('#b0804a')); } // board seam, lid seam + lit edge
+  }
+  for (let i = 0; i < S; i++) { t.set(i, 0, hex('#5a3a1c')); t.set(0, i, hex('#5a3a1c')); t.set(i, 15, hex('#3d2612')); t.set(15, i, hex('#3d2612')); }
+  if (top) { // the lid: an iron rim all round with corner rivets (no direction, so it fits every facing)
+    for (let i = 0; i < S; i++) { t.set(i, 0, hex('#a7a196')); t.set(0, i, hex('#a7a196')); t.set(i, 15, hex('#4a4640')); t.set(15, i, hex('#4a4640')); t.set(i, 1, hex('#6f6a62')); t.set(1, i, hex('#6f6a62')); t.set(i, 14, hex('#6f6a62')); t.set(14, i, hex('#6f6a62')); }
+    for (const [x, y] of [[1, 1], [14, 1], [1, 14], [14, 14], [7, 1], [7, 14], [1, 7], [14, 7]]) t.set(x, y, hex('#e9e4d9'));
+    t.stroke(6, 7, 4, 1, 0, hex('#2e1d0e')); t.stroke(6, 8, 4, 1, 0, hex('#b0804a')); // a carved grip
+    return;
+  }
+  // iron straps
+  for (const bx of [3, 12]) for (let y = 0; y < S; y++) { t.set(bx - 1, y, hex('#a7a196')); t.set(bx, y, hex('#6f6a62')); if (y === 5) { t.set(bx - 1, y, hex('#3a3632')); t.set(bx, y, hex('#3a3632')); } }
+  for (const bx of [3, 12]) for (const ry of [2, 8, 13]) { t.set(bx - 1, ry, hex('#e9e4d9')); t.set(bx, ry + 1, hex('#4a4640')); }
+  if (lock) { // round brass lock plate over the lid seam, with a keyhole
+    for (let y = 2; y <= 10; y++) for (let x = 3; x <= 12; x++) {
+      const r = Math.hypot(x - 7.5, y - 6); if (r > 3.4) continue;
+      t.set(x, y, r > 2.5 ? (x + y > 14 ? hex('#8a5e14') : hex('#f5d36a')) : (x + y < 13 ? hex('#f0c550') : hex('#d29e2e')));
+    }
+    t.set(5, 4, hex('#fff3b0'));
+    for (const [x, y] of [[7, 4], [8, 4], [7, 5], [8, 5], [7, 6], [7, 7]]) t.set(x, y, hex('#1d1a16')); // keyhole: round top, slot below
+    t.set(8, 6, hex('#8a5e14')); t.set(8, 7, hex('#8a5e14'));
+  }
+}
+// Kiln bricks: rounded stone blocks in running bond with dark mortar, lit from the top-left.
+const KILN = pal('#6a625c', '#77706a', '#847c74', '#918880', '#9f958b');
+function kilnBricks(t) {
+  const n = t.noise(4);
+  for (let row = 0; row < 4; row++) {
+    const y0 = row * 4, off = row & 1 ? 4 : 0;
+    for (let b = 0; b < 3; b++) {
+      const x0 = ((b * 8 + off) % S), shade = Math.floor(t.r() * 3);
+      for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 8; dx++) {
+        const x = (x0 + dx) % S, y = y0 + dy;
+        if (dy === 3 || dx === 7) { t.set(x, y, hex('#3f3832')); continue; }
+        let v = shade + 1 + (dy === 0 || dx === 0 ? 1 : 0) - (dy === 2 || dx === 6 ? 1 : 0) + Math.round((n[y * S + x] - 0.5) * 1.4);
+        t.set(x, y, KILN[Math.max(0, Math.min(4, v))]);
+      }
+    }
+  }
+  for (let i = 0; i < 6; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#5b534d'));
+}
+// Kiln front: bricks around an arched mouth with a light stone surround and sill; lit = a fire inside.
+function kilnFront(t, lit) {
+  kilnBricks(t);
+  const inMouth = (x, y) => y >= 6 && y <= 13 && x >= 4 && x <= 11 && !(y === 6 && (x === 4 || x === 11)) || (y === 5 && x >= 6 && x <= 9);
+  const rim = (x, y) => !inMouth(x, y) && (inMouth(x - 1, y) || inMouth(x + 1, y) || inMouth(x, y - 1) || inMouth(x, y + 1) || inMouth(x - 1, y + 1) || inMouth(x + 1, y + 1));
+  const FIRE = pal('#8a2f18', '#c4451f', '#e0672b', '#f08a3c', '#f7b24a', '#ffd873');
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    if (inMouth(x, y)) {
+      if (!lit) { t.set(x, y, y === 13 ? hex('#4d4640') : y >= 11 ? hex('#25201c') : hex('#15110e')); if (y === 13 && (x & 1)) t.set(x, y, hex('#6a625c')); continue; }
+      const h = (13 - y) / 8, flick = Math.sin(x * 2.1 + y * 0.7) * 0.18 + (t.r() - 0.5) * 0.25, v = 1 - h * 1.1 + flick - Math.abs(x - 7.5) * 0.05;
+      t.set(x, y, FIRE[Math.max(0, Math.min(5, Math.floor(v * 6)))]);
+    } else if (rim(x, y)) t.set(x, y, lit ? (y < 7 ? hex('#c99a7a') : hex('#d8a57e')) : (x + y < 16 ? hex('#b8aea1') : hex('#a39a8e')));
+  }
+  if (lit) { for (const x of [5, 7, 8, 10]) t.set(x, 13, hex('#5a2a12')); t.set(6, 13, hex('#fff1b0')); t.set(9, 13, hex('#ffe08a')); }
+  for (let x = 3; x <= 12; x++) { t.set(x, 14, hex('#b8aea1')); t.set(x, 15, hex('#6a625c')); } // sill
+  for (let x = 6; x <= 9; x++) t.set(x, 2, lit ? hex('#e0672b') : hex('#1d1a16')); // draught slot
+  for (let x = 5; x <= 10; x++) t.set(x, 1, hex('#a39a8e'));
+}
 
 export function paintTile(name) {
   const t = new Tile(name), f = PAINT[name];

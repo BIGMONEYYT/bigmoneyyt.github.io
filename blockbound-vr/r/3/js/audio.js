@@ -54,6 +54,12 @@ function surface(d, sr, R, t, fam, k) {
     default: tone(d, sr, t, { f0: 140, f1: 70, dur: 0.08, g: 0.7 * k }); burst(d, sr, R, t, { f: 1200, dur: 0.05, g: 0.4 * k });
   }
 }
+// a hand entering water, gently: low-passed brown noise swell, a deep body 'plop', nothing above ~1.2 kHz
+function softWater(d, sr, R, t, k) {
+  burst(d, sr, R, t, { f: 1500, f2: 600, type: 'lp', q: 0.8, a: 0.01, dur: 0.2, g: 0.6 * k, tint: 1 });
+  burst(d, sr, R, t, { f: 600, f2: 300, type: 'lp', q: 0.6, a: 0.012, dur: 0.22, g: 0.7 * k, tint: 2 });
+  tone(d, sr, t + 0.004, { f0: 230, f1: 130, dur: 0.08, a: 0.006, g: 0.25 * k });
+}
 // a palm meeting something: a soft leather pat under the surface's own sound
 const pat = (d, sr, R, t, g) => { burst(d, sr, R, t, { f: 1150, q: 0.7, a: 0.003, dur: 0.035, g: g * 0.6 }); burst(d, sr, R, t, { f: 420, q: 1.1, dur: 0.06, g: g * 0.8, tint: 1 }); };
 
@@ -63,11 +69,13 @@ export const DEF = {
   click: [0.08, 3, (d, sr, R) => { burst(d, sr, R, 0, { f: 3200 + R() * 400, q: 2, dur: 0.008, g: 0.7 }); modes(d, sr, 0, [[760, 0.025, 0.4], [1620, 0.015, 0.25]]); tone(d, sr, 0.003, { f0: 240, f1: 170, dur: 0.03, g: 0.4 }); }],
   open: [0.35, 1, (d, sr, R) => { burst(d, sr, R, 0, { f: 700, f2: 1500, q: 0.8, a: 0.03, dur: 0.18, g: 0.5, tint: 1 }); tone(d, sr, 0.02, { f0: 180, f1: 120, dur: 0.12, g: 0.5 }); grains(d, sr, R, 0.02, 0.2, 8, 0.15, 1500, 4000); }],
   close: [0.3, 1, (d, sr, R) => { burst(d, sr, R, 0, { f: 1500, f2: 600, q: 0.8, a: 0.01, dur: 0.14, g: 0.5, tint: 1 }); tone(d, sr, 0.08, { f0: 150, f1: 90, dur: 0.1, g: 0.7 }); }],
-  splash: [0.55, 3, (d, sr, R) => { surface(d, sr, R, 0, 'water', 1); bubbles(d, sr, R, 0.08, 0.4, 14, 0.1, 300, 1100); }],
-  stroke: [0.5, 3, (d, sr, R) => { burst(d, sr, R, 0, { f: 500, f2: 900, q: 0.9, a: 0.12, dur: 0.3, g: 0.55, tint: 1 }); burst(d, sr, R, 0.05, { f: 1800, q: 0.7, a: 0.1, dur: 0.22, g: 0.12 }); bubbles(d, sr, R, 0.1, 0.35, 8, 0.06, 250, 800); }],
+  // water (update 2): soft and low. A hand going in is a muffled plop with a couple of deep bubbles; a stroke is a slow,
+  // low-passed swish that rises and falls (no bright noise burst, no crackle). Peaks are set low in PEAK below.
+  splash: [0.5, 3, (d, sr, R) => { softWater(d, sr, R, 0, 1); bubbles(d, sr, R, 0.06, 0.25, 4, 0.05, 220, 520); }],
+  stroke: [0.55, 3, (d, sr, R) => { burst(d, sr, R, 0, { f: 900, f2: 1300, type: 'lp', q: 0.8, a: 0.14, dur: 0.36, g: 1, tint: 1 }); burst(d, sr, R, 0.03, { f: 400, type: 'lp', q: 0.6, a: 0.12, dur: 0.32, g: 0.4, tint: 2 }); }],
 };
 for (const fam of FAMILIES) {
-  DEF['slap_' + fam] = [0.3, 3, (d, sr, R) => { pat(d, sr, R, 0, 0.7); surface(d, sr, R, 0.002, fam, 0.5); }];
+  DEF['slap_' + fam] = fam === 'water' ? [0.4, 3, (d, sr, R) => { softWater(d, sr, R, 0, 0.8); }] : [0.3, 3, (d, sr, R) => { pat(d, sr, R, 0, 0.7); surface(d, sr, R, 0.002, fam, 0.5); }];
   DEF['dig_' + fam] = [0.35, 3, (d, sr, R) => { surface(d, sr, R, 0, fam, 1); tone(d, sr, 0, { f0: 140, f1: 60, dur: 0.09, g: 0.5 }); }];
   DEF['break_' + fam] = [0.6, 2, (d, sr, R) => { surface(d, sr, R, 0, fam, 1); for (let i = 0; i < 4; i++) surface(d, sr, R, 0.05 + i * 0.06 + R() * 0.03, fam, 0.55 - i * 0.1); grains(d, sr, R, 0.06, 0.4, 14, 0.12, 600, 3000); tone(d, sr, 0, { f0: 120, f1: 45, dur: 0.2, g: 0.6 }); }];
   DEF['place_' + fam] = [0.3, 2, (d, sr, R) => { tone(d, sr, 0, { f0: 150, f1: 70, dur: 0.1, g: 0.8 }); surface(d, sr, R, 0.003, fam, 0.75); }];
@@ -110,7 +118,7 @@ export const LOOPS = {
   underwater: [5, (d, sr, R) => { const n = d.length; let l = 0; for (let i = 0; i < n; i++) { const w = R() * 2 - 1; l = (l + 0.015 * w) / 1.015; d[i] = l * 4 * (0.8 + 0.2 * Math.sin(i / sr * 1.7)); } bubbles(d, sr, R, 0.2, n / sr - 0.5, 10, 0.05, 200, 600); }],
 };
 export const SOUND_NAMES = [...Object.keys(DEF), ...Object.keys(LOOPS)];
-const PEAK = { click: 0.45, pop: 0.6 };
+const PEAK = { click: 0.45, pop: 0.6, splash: 0.34, stroke: 0.26, slap_water: 0.3 };
 
 // Renders one sound's variants (or a loop) at sample rate sr. Pure: node tests call it directly.
 export function render(name, sr, seed = 1) {
@@ -199,8 +207,16 @@ export function createAudio() {
     if (ctx.state === 'running') { go(); return Promise.resolve(); }
     return ctx.resume().then(go).catch(() => {});
   }
+  // Voice chat (net/voice.js) plays through this: one gain node into the master volume, after the effects compressor so
+  // a loud dig never ducks a friend's voice. Made on first ask; null without WebAudio.
+  let voice = null;
+  function voiceBus() {
+    if (!ctx) return null;
+    if (!voice) { voice = ctx.createGain(); voice.gain.value = 1; voice.connect(out); }
+    return voice;
+  }
   return {
-    unlock, play, loop, setVolume, setListener,
+    unlock, play, loop, setVolume, setListener, voiceBus,
     has(name) { return !!(DEF[name] || LOOPS[name]); },
     context() { return ctx; },
     ready() { return !queue.length; },

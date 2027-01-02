@@ -7,6 +7,8 @@
 // Lighting: a sky light (0..15) flood-filled over the 3x3 area (exact for the middle chunk: light reaches 14 blocks),
 // smooth per-vertex light + ambient occlusion, baked into the vertex colour as sqrt(linear) (the shader squares it).
 // Faces with four equal corners are merged greedily (same tile and colour) to cut triangles.
+// Blocks with a `facing` get tiles.front on that side (FRONT_DIR). Glowing fronts (lit furnace) are lit at least at level
+// 12 and carry tile.w = 255 (in opaque/cutout parts tile.w is free; plants use it for sway) so the shader adds emission.
 import { BLOCKS, B, OPAQUE, ALPHA, LIQUID, CROSS, TILE_NAMES } from './blocks.js';
 
 const PW = 48, COL = 130, SX = COL, SZ = COL * PW, VOL = PW * PW * COL; // padded volume: level = y + 1 (0 = below the world, 129 = above)
@@ -16,15 +18,22 @@ for (const b of BLOCKS) if (b) { BLOCKS_LIGHT[b.id] = OPAQUE[b.id] || b.id === B
 BLOCKS_LIGHT[255] = 1;
 
 // face dirs: 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z
+// FACING (blocks.js) 0 -Z, 1 +X, 2 +Z, 3 -X -> face dir of the front
+export const FRONT_DIR = [5, 0, 4, 1];
 const TILE = new Uint8Array(256 * 6), TINT = new Uint8Array(256 * 6); // TINT: 1 = use the column tint on this face
+const GLOW = new Uint8Array(256 * 6); // 1 = a glowing face (lit furnace mouth): light boosted, flagged for the shader's emissive
 for (const b of BLOCKS) if (b && b.tiles) for (let d = 0; d < 6; d++) {
-  const n = d === 2 ? b.tiles.top : d === 3 ? b.tiles.bottom : b.tiles.side;
+  const front = b.facing !== undefined && b.tiles.front && FRONT_DIR[b.facing] === d;
+  const n = front ? b.tiles.front : d === 2 ? b.tiles.top : d === 3 ? b.tiles.bottom : b.tiles.side;
+  GLOW[b.id * 6 + d] = front && b.glow > 0 ? 1 : 0;
   TILE[b.id * 6 + d] = Math.max(0, TILE_NAMES.indexOf(n));
   TINT[b.id * 6 + d] = b.tint === 'leaves' || (b.tint === 'grass' && (d === 2 || b.cross)) ? 1 : 0;
 }
 export const LIGHT_CURVE = new Float32Array(16);
 for (let l = 0; l < 16; l++) LIGHT_CURVE[l] = 0.035 + 0.965 * Math.pow(0.8, 15 - l);
 const AO_CURVE = [1, 0.8, 0.63, 0.47];
+const GLOW_MIN_LIGHT = 12; // a glowing face is lit at least like this, whatever the sky light
+let minLight = 0;
 const FACE_SHADE = [1, 1, 1, 1, 1, 1]; // the real sun/hemisphere lights do the directional shading
 
 class Part {
@@ -114,8 +123,8 @@ function cornerColour(f, du, dv, tr, tg, tb, out, o) {
   const s1 = f + du, s2 = f + dv, cr = f + du + dv, o1 = OPAQUE[V[s1]], o2 = OPAQUE[V[s2]], oc = OPAQUE[V[cr]];
   const ao = o1 && o2 ? 3 : o1 + o2 + oc;
   let sum = LT[f], n = 1; if (!o1) { sum += LT[s1]; n++; } if (!o2) { sum += LT[s2]; n++; } if (!(oc || (o1 && o2))) { sum += LT[cr]; n++; }
-  const l = sum / n, li = l | 0, lf = l - li, lc = li >= 15 ? 1 : LIGHT_CURVE[li] + (LIGHT_CURVE[li + 1] - LIGHT_CURVE[li]) * lf;
-  const k = lc * AO_CURVE[ao];
+  const l = Math.max(minLight, sum / n), li = l | 0, lf = l - li, lc = li >= 15 ? 1 : LIGHT_CURVE[li] + (LIGHT_CURVE[li + 1] - LIGHT_CURVE[li]) * lf;
+  const k = lc * (minLight ? 1 : AO_CURVE[ao]); // glowing faces: no corner shadows
   const c = (sq(k * tr) << 16) | (sq(k * tg) << 8) | sq(k * tb); out[o] = c; return ao;
 }
 
@@ -135,11 +144,12 @@ function cubes(d) {
       let tr = 1, tg = 1, tb = 1;
       if (TINT[id * 6 + d]) { const lx = a === 0 ? k : u, lz = a === 0 ? u : a === 1 ? v : k, t = (lx + lz * 16) * 3; tr = (tintArr[t] / 255) ** 2.2; tg = (tintArr[t + 1] / 255) ** 2.2; tb = (tintArr[t + 2] / 255) ** 2.2; if (id === B.OAK_LEAVES) { tr *= 0.92; tg *= 0.95; tb *= 0.9; } }
       const sh = FACE_SHADE[d]; tr *= sh; tg *= sh; tb *= sh;
-      const c4 = m * 4;
+      const c4 = m * 4, glow = GLOW[id * 6 + d]; minLight = glow ? GLOW_MIN_LIGHT : 0;
       mAO[c4] = cornerColour(f, -us, -vs, tr, tg, tb, mC, c4); mAO[c4 + 1] = cornerColour(f, us, -vs, tr, tg, tb, mC, c4 + 1);
       mAO[c4 + 2] = cornerColour(f, us, vs, tr, tg, tb, mC, c4 + 2); mAO[c4 + 3] = cornerColour(f, -us, vs, tr, tg, tb, mC, c4 + 3);
       mU[m] = mC[c4] === mC[c4 + 1] && mC[c4] === mC[c4 + 2] && mC[c4] === mC[c4 + 3] ? 1 : 0;
-      mKey[m] = TILE[id * 6 + d] + 1 + (ALPHA[id] ? 256 : 0); any = true;
+      minLight = 0;
+      mKey[m] = TILE[id * 6 + d] + 1 + (ALPHA[id] ? 256 : 0) + (glow ? 512 : 0); any = true;
     }
     if (!any) continue;
     const plane = k + (D.sign > 0 ? 1 : 0);
@@ -152,7 +162,8 @@ function cubes(d) {
         outer: while (v + h < Vn) { for (let q = 0; q < w; q++) { const j = m + q + h * Un; if (mKey[j] !== key || !mU[j] || mC[j * 4] !== c) break outer; } h++; }
       }
       for (let hh = 0; hh < h; hh++) for (let ww = 0; ww < w; ww++) mKey[m + ww + hh * Un] = 0;
-      const P = key > 256 ? parts.cutout : parts.opaque; if (P.n >= P.cap) P.alloc(P.cap * 2);
+      const P = key & 256 ? parts.cutout : parts.opaque; if (P.n >= P.cap) P.alloc(P.cap * 2);
+      const glowV = key & 512 ? 255 : 0;
       const layer = (key & 255) - 1, c4 = m * 4;
       // corners in plane space: 0 (u, v) 1 (u+w, v) 2 (u+w, v+h) 3 (u, v+h)
       const C = [mC[c4], mC[c4 + 1], mC[c4 + 2], mC[c4 + 3]];
@@ -165,7 +176,7 @@ function cubes(d) {
         let x, y, z;
         if (a === 0) { x = plane; y = pv; z = pu; } else if (a === 1) { x = pu; y = plane; z = pv; } else { x = pu; y = pv; z = plane; }
         const col = C[cI], tu = mirror ? w - cu : cu, tv = a === 1 ? (D.sign > 0 ? h - cv : cv) : cv;
-        vert(P, t, x * 16, y * 16, z * 16, D.n[0] * 127, D.n[1] * 127, D.n[2] * 127, tu, tv, layer, 0, (col >> 16) & 255, (col >> 8) & 255, col & 255);
+        vert(P, t, x * 16, y * 16, z * 16, D.n[0] * 127, D.n[1] * 127, D.n[2] * 127, tu, tv, layer, glowV, (col >> 16) & 255, (col >> 8) & 255, col & 255);
       }
       P.n++;
     }

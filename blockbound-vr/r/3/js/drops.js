@@ -3,9 +3,9 @@
 // Cubes and plant cards are drawn as two InstancedMeshes (2 draw calls however many drops), tools as their own meshes.
 import * as THREE from 'three';
 import { SOLID, CROSS, BLOCKS } from './blocks.js';
-import { itemInfo, maxStack, makeItemMesh, isTool } from './items.js';
+import { itemInfo, maxStack, makeItemMesh, isTool, isBlockItem, itemBase } from './items.js';
 
-export const DROP = { half: 0.125, gravity: 20, maxFall: 40, life: 300, pickupDelay: 0.35, cap: 120, magnet: 1.0, mergeDist: 0.7, catchDist: 0.22 };
+export const DROP = { half: 0.125, gravity: 20, maxFall: 40, life: 300, pickupDelay: 0.35, cap: 120, magnet: 1.0, mergeDist: 0.7, catchDist: 0.22, claimWait: 2.5 };
 
 // ------------------------------------------------------------------ physics (pure, tested in node)
 const EPS = 1e-4;
@@ -102,32 +102,34 @@ export function createDrops({ scene = null, world, inventory, audio = null, atla
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(1, 1, 1), _pos = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _col = new THREE.Color(), _d = new THREE.Vector3();
   let time = 0, mergeT = 0, lightT = 0;
 
-  function alloc() { return pool.pop() || { id: 0, count: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), ground: false, inWater: false, age: 0, delay: 0, fly: false, spin: 0, light: 1, mesh: null }; }
+  function alloc() { return pool.pop() || { id: 0, count: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), ground: false, inWater: false, age: 0, delay: 0, fly: false, spin: 0, light: 1, mesh: null, netId: null, claimT: 0 }; }
   function free(i) {
     const d = drops[i]; drops[i] = drops[drops.length - 1]; drops.pop();
     if (d.mesh) { toolRoot.remove(d.mesh); d.mesh = null; }
-    pool.push(d);
+    d.netId = null; d.claimT = 0; pool.push(d);
   }
 
   // Adds a drop (or tops up a resting one of the same item close by). Returns the drop or null.
-  function spawn(id, count, pos, vel = null, delay = DROP.pickupDelay) {
-    if (!itemInfo(id) || count <= 0) return null;
-    if (!isTool(id)) { // merge straight into a neighbour with room
-      for (const o of drops) if (o.id === id && !o.fly && o.count + count <= maxStack(id) && o.p.distanceToSquared(pos) < 1) { o.count += count; o.age = Math.min(o.age, 1); return o; }
+  // netId: a drop shared with other players (netdrops.js). Shared drops never merge, so every copy keeps the same count.
+  function spawn(id, count, pos, vel = null, delay = DROP.pickupDelay, netId = null) {
+    id = itemBase(id); if (!itemInfo(id) || count <= 0) return null;
+    if (netId != null && findNet(netId)) return null; // already here
+    if (!isTool(id) && netId == null) { // merge straight into a neighbour with room
+      for (const o of drops) if (o.id === id && !o.fly && o.netId == null && o.count + count <= maxStack(id) && o.p.distanceToSquared(pos) < 1) { o.count += count; o.age = Math.min(o.age, 1); return o; }
     }
     if (drops.length >= CAP) { let old = 0; for (let i = 1; i < drops.length; i++) if (drops[i].age > drops[old].age) old = i; free(old); }
     const d = alloc(); d.id = id; d.count = count; d.p.copy(pos); if (vel) d.v.copy(vel); else d.v.set((Math.random() - 0.5) * 1.6, 2 + Math.random() * 1.2, (Math.random() - 0.5) * 1.6);
-    d.ground = false; d.age = 0; d.delay = delay; d.fly = false; d.spin = Math.random() * 6.28; d.light = 1;
-    if (isTool(id)) { d.mesh = makeItemMesh(id, atlas); d.mesh.scale.setScalar(0.75); toolRoot.add(d.mesh); }
+    d.ground = false; d.age = 0; d.delay = delay; d.fly = false; d.spin = Math.random() * 6.28; d.light = 1; d.netId = netId; d.claimT = 0;
+    if (!isBlockItem(id)) { d.mesh = makeItemMesh(id, atlas); d.mesh.scale.setScalar(isTool(id) ? 0.75 : 1); d.mesh.userData.flat = isTool(id); toolRoot.add(d.mesh); } // tools and materials: their own voxel meshes
     drops.push(d); return d;
   }
 
   function merge() {
     const r2 = DROP.mergeDist * DROP.mergeDist;
     for (let i = 0; i < drops.length; i++) {
-      const a = drops[i]; if (a.fly || isTool(a.id)) continue; const max = maxStack(a.id);
+      const a = drops[i]; if (a.fly || isTool(a.id) || a.netId != null) continue; const max = maxStack(a.id);
       for (let j = drops.length - 1; j > i; j--) {
-        const b = drops[j]; if (b.id !== a.id || b.fly || a.count >= max) continue;
+        const b = drops[j]; if (b.id !== a.id || b.fly || b.netId != null || a.count >= max) continue;
         if (a.p.distanceToSquared(b.p) > r2) continue;
         const k = Math.min(b.count, max - a.count); a.count += k; b.count -= k; a.age = Math.min(a.age, b.age);
         if (b.count <= 0) free(j);
@@ -141,20 +143,24 @@ export function createDrops({ scene = null, world, inventory, audio = null, atla
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i]; d.age += dt; d.spin += dt * 1.7; if (d.delay > 0) d.delay -= dt;
       if (d.age > DROP.life) { free(i); continue; }
+      if (d.claimT > 0) { if (time - d.claimT < DROP.claimWait) continue; d.claimT = 0; } // asked the host for it: hover until it answers
       // magnet
       let tgt = null, best = 1e9;
       if (targets && d.delay <= 0) for (const t of targets) { if (!t || !t.p) continue; const q = d.p.distanceToSquared(t.p), r = t.r || DROP.magnet; if (q < r * r && q < best) { best = q; tgt = t; } }
       if (tgt && inventory && inventory.canAdd(d.id) <= 0) api.fullNear = true;
       if (tgt && (!inventory || inventory.canAdd(d.id) > 0)) {
-        d.fly = true; const dist = Math.sqrt(best);
-        if (dist < DROP.catchDist) {
+        d.fly = true; const dist = Math.sqrt(best), S = api.scale > 0 ? api.scale : 1, r = tgt.r || DROP.magnet;
+        if (dist < DROP.catchDist * S) {
+          // a shared drop is only ours once the host says so (first claim wins); api.net.want() -> true: take it now
+          if (d.netId != null && api.net && !api.net.want(d)) { d.claimT = time || 1e-6; d.fly = false; continue; }
           const left = inventory ? inventory.add(d.id, d.count) : 0;
           if (left < d.count && audio) audio.play('pop', { pos: tgt.p, gain: 0.55, rate: 0.9 + Math.random() * 0.3 });
+          if (d.netId != null) { const id = d.id; free(i); if (left > 0 && api.net && api.net.leftover) api.net.leftover(id, left, tgt.p); continue; }
           if (left <= 0) { free(i); continue; }
           d.count = left; d.fly = false; d.delay = 1;
           continue;
         }
-        _d.subVectors(tgt.p, d.p).multiplyScalar(1 / dist); const sp = 3 + (1 - dist) * 9;
+        _d.subVectors(tgt.p, d.p).multiplyScalar(1 / dist); const sp = (3 + Math.max(0, 1 - dist / r) * 9 * (r / S)) * S; // 3..12 m/s at S = 1
         d.p.addScaledVector(_d, Math.min(dist, sp * dt)); d.v.set(0, 0, 0);
         continue;
       }
@@ -175,7 +181,11 @@ export function createDrops({ scene = null, world, inventory, audio = null, atla
     for (const d of drops) {
       const bob = d.ground ? 0.05 + Math.sin(time * 2.6 + d.spin) * 0.04 : 0;
       _pos.set(d.p.x, d.p.y + bob, d.p.z); _q.setFromAxisAngle(_up, d.spin);
-      if (d.mesh) { d.mesh.position.copy(_pos); d.mesh.position.y += 0.02 - DROP.half; d.mesh.quaternion.copy(_q).multiply(FLAT); continue; } // tools lie flat and turn slowly
+      if (d.mesh) { // tools lie flat and turn slowly; materials stand up and spin
+        d.mesh.position.copy(_pos);
+        if (d.mesh.userData.flat) { d.mesh.position.y += 0.02 - DROP.half; d.mesh.quaternion.copy(_q).multiply(FLAT); } else { d.mesh.quaternion.copy(_q); d.mesh.scale.setScalar(d.count > 1 ? 1.12 : 1); }
+        continue;
+      }
       const cross = CROSS[d.id] === 1, tgt = cross ? cards : cubes, k = cross ? nx++ : nc++;
       // a stack of several shows as a slightly bigger item
       _s.setScalar(d.count > 1 ? (d.count > 16 ? 1.18 : 1.08) : 1); _m.compose(_pos, _q, _s); tgt.mesh.setMatrixAt(k, _m);
@@ -190,7 +200,14 @@ export function createDrops({ scene = null, world, inventory, audio = null, atla
     t.uv[0].needsUpdate = t.uv[1].needsUpdate = t.uv[2].needsUpdate = true;
   }
   function clear() { while (drops.length) free(drops.length - 1); draw(); }
-  function dispose() { clear(); if (scene) { scene.remove(cubes.mesh); scene.remove(cards.mesh); scene.remove(toolRoot); } cubeGeo.dispose(); crossGeo.dispose(); }
-  const api = { spawn, update, clear, dispose, drops, fullNear: false, get count() { return drops.length; }, meshes: { cubes: cubes.mesh, cards: cards.mesh, tools: toolRoot } };
+  function dispose() {
+    clear(); if (scene) { scene.remove(cubes.mesh); scene.remove(cards.mesh); scene.remove(toolRoot); }
+    cubeGeo.dispose(); crossGeo.dispose(); cubes.mesh.material.dispose(); cards.mesh.material.dispose(); cubes.mesh.dispose(); cards.mesh.dispose();
+  }
+  function findNet(n) { if (n == null) return null; for (const d of drops) if (d.netId === n) return d; return null; }
+  // Removes a shared drop (someone took it). Returns { id, count } of what was here, or null.
+  function removeNet(n) { for (let i = 0; i < drops.length; i++) if (drops[i].netId === n) { const d = drops[i], r = { id: d.id, count: d.count }; free(i); return r; } return null; }
+  // net: { want(drop) -> bool, leftover(id, n, pos) } set by netdrops.js
+  const api = { spawn, update, clear, dispose, drops, findNet, removeNet, net: null, fullNear: false, scale: 1, get count() { return drops.length; }, meshes: { cubes: cubes.mesh, cards: cards.mesh, tools: toolRoot } };
   return api;
 }
