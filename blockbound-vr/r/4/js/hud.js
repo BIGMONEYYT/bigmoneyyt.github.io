@@ -49,10 +49,14 @@ export function createHud({ camera, scene, inventory, loco, atlas = null, audio 
   const wrist = board(384, 384, 0.105), pop = board(512, 96, 0.16), strip = board(1120, 150, 0.5), popScreen = board(512, 96, 0.26);
   root.add(wrist.mesh);
   wrist.mesh.add(pop.mesh); pop.mesh.position.set(0, 0.078, 0.001);
+  // the world line ('CODE K7QP · 3 players') under the wrist hotbar, and at the top of the laptop view
+  const tag = board(512, 72, 0.105), tagScreen = board(512, 72, 0.2);
+  wrist.mesh.add(tag.mesh); tag.mesh.position.set(0, -0.0675, 0.001);
   const cross = new THREE.Mesh(new THREE.RingGeometry(0.0032, 0.0052, 20), new THREE.MeshBasicMaterial({ color: 0xefe3c6, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
   cross.renderOrder = 97; cross.position.set(0, 0, -0.5); cross.visible = false;
-  if (camera) { camera.add(strip.mesh); camera.add(popScreen.mesh); camera.add(cross); }
-  strip.mesh.position.set(0, -0.335, -0.5); popScreen.mesh.position.set(0, -0.27, -0.5);
+  if (camera) { camera.add(strip.mesh); camera.add(popScreen.mesh); camera.add(cross); camera.add(tagScreen.mesh); }
+  strip.mesh.position.set(0, -0.335, -0.5); popScreen.mesh.position.set(0, -0.27, -0.5); tagScreen.mesh.position.set(0, 0.33, -0.5);
+  let status = '';
 
   let dirty = true, popT = 0, screen = false, hideCross = false;
   const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _n = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -91,17 +95,34 @@ export function createHud({ camera, scene, inventory, loco, atlas = null, audio 
     wrist.mesh.visible = Math.abs(k) > 0.25;
   }
 
+  function drawTag(b, text) {
+    const g = b.g; if (!g) return; g.clearRect(0, 0, 512, 72); if (!text) { b.tex.needsUpdate = true; return; }
+    g.font = `800 34px ${FONT}`; const tw = g.measureText ? g.measureText(text).width : text.length * 19, w = Math.min(500, tw + 56);
+    if (tw > 444) g.font = `800 ${Math.max(16, Math.floor(34 * 444 / tw))}px ${FONT}`;
+    rr(g, (512 - w) / 2, 6, w, 60, 28); g.fillStyle = 'rgba(29,26,22,.86)'; g.fill(); g.lineWidth = 4; g.strokeStyle = MOSS; g.stroke();
+    g.fillStyle = PAPER; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 38); b.tex.needsUpdate = true;
+  }
+  // The world line: 'CODE K7QP · 3 players' in a code world, '' (hidden) in your own.
+  function setStatus(text) { text = text ? String(text) : ''; if (text === status) return; status = text; drawTag(tag, text); drawTag(tagScreen, text); }
+  function dispose() {
+    if (scene) scene.remove(root); root.remove(wrist.mesh);
+    if (camera) { camera.remove(strip.mesh); camera.remove(popScreen.mesh); camera.remove(cross); camera.remove(tagScreen.mesh); }
+    for (const b of [wrist, pop, strip, popScreen, tag, tagScreen]) { b.mesh.geometry.dispose(); b.mesh.material.dispose(); if (b.tex) b.tex.dispose(); }
+    cross.geometry.dispose(); cross.material.dispose();
+  }
+
   function showName(text) { if (!text) return; drawPop(pop, text); drawPop(popScreen, text); popT = 1.6; }
 
   return {
-    root, showName,
+    root, showName, setStatus, dispose,
+    get status() { return status; },
     markDirty() { dirty = true; },
     set crosshairHidden(v) { hideCross = !!v; },
-    boards: { wrist, strip, pop, popScreen, cross },
+    boards: { wrist, strip, pop, popScreen, cross, tag, tagScreen },
     update(dt, isScreen) {
       if (isScreen !== screen) { screen = isScreen; dirty = true; }
       if (dirty) { dirty = false; drawWrist(); drawStrip(); }
-      strip.mesh.visible = screen; cross.visible = screen && !hideCross;
+      strip.mesh.visible = screen; cross.visible = screen && !hideCross; tag.mesh.visible = !!status; tagScreen.mesh.visible = screen && !!status;
       if (screen) wrist.mesh.visible = false; else placeWrist();
       if (popT > 0) { popT -= dt; pop.mesh.visible = !screen && popT > 0; popScreen.mesh.visible = screen && popT > 0; const a = Math.min(1, popT * 3); pop.mesh.material.opacity = a; popScreen.mesh.material.opacity = a; }
       else { pop.mesh.visible = false; popScreen.mesh.visible = false; }

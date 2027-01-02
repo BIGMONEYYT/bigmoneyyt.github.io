@@ -14,7 +14,7 @@
 //     touch {trigger, a, b, stick, rest}  xr-standard touch sensors (true while the finger is on it, pressed included)
 //     stickPressed                 the thumbstick is clicked in
 //   input.turnAxis                 right stick x (snap/smooth turn). The left stick never moves or turns the player.
-//   input.menuPressed              one frame: left MENU button or Y
+//   input.menuPressed              one frame: the left MENU button only (Y opens the backpack since update 2); laptop M
 //   input.aim {pos, quat, ok}      pointing ray, rig space, -Z forward: right controller ray in VR, the head on the laptop
 //   input.aimLeft {pos, quat, ok}  left controller ray (VR only)
 //   input.hotbarDelta              laptop: mouse wheel steps this frame (+1 = next slot). Always 0 in VR (use stickFlick / A).
@@ -49,10 +49,10 @@ function edges(h, trigger, grip, a, b, sx) {
 }
 
 // The left controller's MENU button. Quest 3 reports it at 12, Quest 2 at 7 of exactly 8. On any longer list 7 is a
-// touch sensor, so it must not count. Y (5) does the same job in case a browser keeps MENU to itself.
+// touch sensor, so it must not count. Y (5) is NOT the menu (update 3): it opens the backpack / the station.
 export function menuDown(b) {
   const on = (i) => !!(b[i] && b[i].pressed);
-  return (b.length >= 13 ? on(12) : b.length === 8 ? on(7) : false) || on(5);
+  return b.length >= 13 ? on(12) : b.length === 8 ? on(7) : false;
 }
 
 // Grip-space quaternion that makes the drawn hand (hands.js, tune included) point its fingers along `fingers` with the

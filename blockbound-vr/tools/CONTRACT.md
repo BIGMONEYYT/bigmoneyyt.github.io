@@ -288,3 +288,23 @@ ape head and a small chest/shoulders block (NO legs), name tag above, scaled by 
 ## Main (lead)
 Creates net once; passes net + travel into gameplay; wires sync; calls remote.update and voice.update each frame;
 ?code=XXXX in the link joins that code on load.
+
+# UPDATE 4 (Jan 2): your own colour, and a body that leans and lies down like in Gilla
+Release folder r/4 (copy of r/3). Edit ONLY r/4. Player's words: "there should be a settings thing where you can change
+your color and whatever color you are, your body, arms, and hand are all that color and make it so if I lean forward in
+real life, then my body like leans with it... like in Gila, like if I lay down, my body will lay down".
+- settings.colour: hex string (default '#7a4a2a'). One colour tints body, arms and hands together (hand keeps its shape;
+  palm/nails may be a darker/lighter shade of the same colour; the player's grey hand file becomes that colour).
+- Colour setting (C): on the WORLDS board (menu button), a COLOUR section: a palette of at least 12 swatches plus a
+  lighter/darker control, live preview on your own hands/body as you pick, saved to settings.colour. Calls
+  `hands.setColour(hex)` and `body.setColour(hex)` (B) and `net.updateProfile()` (A).
+- Colour over the net (A, owns net.js colour parts only): profile { name, scale, colour }; roster entries and net.peers
+  carry colour; updateProfile() sends a change to everyone live; cleanColour() validates. Tests with the fake PeerJS.
+- Body (B, new body.js + hands.js + remote.js): `createBody({ scene, loco | pose source, remote })` -> { update(dt, pose),
+  setColour(hex), shoulders(outL, outR), dispose() }. A chunky ape torso (chest + belly, no legs, no hips below the belly)
+  hung from a neck point just under and behind the head. Posture comes from the head pose: the torso's up axis follows the
+  head's tilt (pitch and roll) with a soft lag, so leaning forward tips the body forward, lying on your back or front lays
+  the body flat, tilting sideways leans it sideways; yaw follows the head yaw with a little lag. The arms' shoulders come
+  from the body (so arms stay attached when you lean or lie down). Local player: body visible when you look down (hide what
+  is within ~0.25*S of the eyes, never cover the view). Remote players: same body from their received head pose, their
+  colour from net.peers.get(id).colour. Few draw calls.

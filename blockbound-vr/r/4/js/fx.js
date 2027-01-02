@@ -89,5 +89,10 @@ export function createFx({ scene = null, world }) {
     hideOutline() { outline.visible = false; },
     update(dt) { updateParticles(dt); ghostT += dt; ghostFill.material.opacity = 0.12 + 0.07 * Math.sin(ghostT * 5); _v.set(0, 0, 0); },
     get particles() { return pn; },
+    dispose() {
+      if (scene) scene.remove(root);
+      root.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+      if (base) base.dispose(); root.clear();
+    },
   };
 }

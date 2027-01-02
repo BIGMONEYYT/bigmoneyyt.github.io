@@ -207,8 +207,16 @@ export function createAudio() {
     if (ctx.state === 'running') { go(); return Promise.resolve(); }
     return ctx.resume().then(go).catch(() => {});
   }
+  // Voice chat (net/voice.js) plays through this: one gain node into the master volume, after the effects compressor so
+  // a loud dig never ducks a friend's voice. Made on first ask; null without WebAudio.
+  let voice = null;
+  function voiceBus() {
+    if (!ctx) return null;
+    if (!voice) { voice = ctx.createGain(); voice.gain.value = 1; voice.connect(out); }
+    return voice;
+  }
   return {
-    unlock, play, loop, setVolume, setListener,
+    unlock, play, loop, setVolume, setListener, voiceBus,
     has(name) { return !!(DEF[name] || LOOPS[name]); },
     context() { return ctx; },
     ready() { return !queue.length; },

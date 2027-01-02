@@ -3,6 +3,12 @@
 // station your hand is on / you look at (B or Y, laptop Tab), the pack/bench/chest/furnace panels, water sounds,
 // ambience, and saving the player (position, facing, inventory). main.js wires loco.onTouch -> gp.onTouch and calls
 // gp.update. The player is loco.scale (S) times real size: every length and speed below is for S = 1 and grows by S.
+// Update 3: the left MENU button (laptop M) opens the WORLDS board (worlds.js: join a friend's code, a new code, back to
+// your own world, recent codes), which calls the travel() main passes in. In a code world, drops are shared with the
+// other players (netdrops.js) and chest/furnace boards redraw when someone else changes them. gp.dispose() takes
+// everything back out of the scene so main can build a fresh gameplay for the next world.
+// Update 4: the WORLDS board has a COLOUR tab. A pick saves settings.colour and calls onColour(hex) (main tints hands,
+// body and tells the net); onColour is also called once at the start with the saved colour.
 import * as THREE from 'three';
 import { BLOCKS, SOLID, CROSS, LIQUID, AIR, UNLOADED, B, replaceable, withFacing, facingToward } from './blocks.js';
 import { Inventory, HOTBAR } from './inventory.js';
@@ -12,6 +18,8 @@ import { createHud } from './hud.js';
 import { createPanels } from './panels.js';
 import { createFx, CRACK_STAGES } from './fx.js';
 import { createAmbience } from './ambience.js';
+import { createWorldsPanel, pushRecent, cleanColour } from './worlds.js';
+import { createNetDrops, listen } from './netdrops.js';
 
 export const STRIKE = { minSpeed: 1.2, fullSpeed: 3.0, cooldown: 0.16, decayAfter: 2.5, decayTime: 1.5, reach: 4.5, laptopRate: 0.25, toolSpeed: 2.0 };
 export const BODY = { headR: 0.15, bodyR: 0.15, bodyDown: 0.7 }; // head sphere + a short body below it (hands are the legs)
@@ -161,7 +169,26 @@ const yawOf = (q, tmp) => { tmp.set(0, 0, -1).applyQuaternion(q); return Math.hy
 
 // stations / recipes: pass them in (tests, or main.js owning them), or leave them out and gameplay loads recipes.js and
 // stations.js itself (createStations(world), ticked here). gp.ready resolves once they are in.
-export function createGameplay({ scene, camera, world, loco, hands = null, input, audio = null, settings = null, storage = undefined, stations: givenStations, recipes: givenRecipes }) {
+// travel({ code }) / travel({ solo: true }): main's world switch (may return a Promise). net: B's net.js object (or null).
+// code: the code of this world (null = your own world); left out, it is read from world.saveName ('code:XXXX').
+export function worldCode(world, code) {
+  if (typeof code === 'string' && code) return code;
+  if (code === null) return null;
+  const n = world && typeof world.saveName === 'string' ? world.saveName : '';
+  return n.startsWith('code:') ? n.slice(5) || null : null;
+}
+// The world line for the wrist and the worlds board.
+export function worldLine(code, net) {
+  if (!code) return 'MY WORLD';
+  const st = net ? net.state : 'offline';
+  if (st === 'connecting') return 'CODE ' + code + ' · connecting…';
+  if (st !== 'online') return 'CODE ' + code + ' · offline';
+  const n = 1 + (net.peers && typeof net.peers.size === 'number' ? net.peers.size : 0);
+  return 'CODE ' + code + ' · ' + n + (n === 1 ? ' player' : ' players');
+}
+
+// onColour(hex): the player's colour ('#rrggbb'), once at the start (the saved settings.colour) and on every pick.
+export function createGameplay({ scene, camera, world, loco, hands = null, input, audio = null, settings = null, storage = undefined, stations: givenStations, recipes: givenRecipes, travel = null, net = null, code: givenCode, onColour = null }) {
   const sound = audio || { play() {}, loop() { return { setGain() {}, setPos() {}, stop() {} }; } };
   const store = storage !== undefined ? storage : (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   const atlas = world.atlas || null;
@@ -172,6 +199,26 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   const panels = createPanels({ scene, inventory, loco, atlas, audio: sound, recipes: givenRecipes || null });
   const breaker = new Breaker(world);
   const ambience = createAmbience({ audio: sound, world, loco });
+  const code = worldCode(world, givenCode);
+  if (code && store) pushRecent(store, code); // joined by link or by the board: it's a recent code either way
+  const netDrops = createNetDrops({ drops, net, inventory, audio: sound, where: () => loco.head });
+  const spawnDrop = (id, n, pos, vel, delay) => netDrops.spawn(id, n, pos, vel, delay);
+  const netError = () => { try { const e = net && net.error; return e ? String(e.message || e) : ''; } catch { return ''; } };
+  // your colour: saved in settings.colour, shown on the board's COLOUR tab, handed to main
+  let colour = cleanColour(settings && typeof settings.get === 'function' ? settings.get('colour') : null);
+  const tellColour = (c) => { if (typeof onColour === 'function') { try { onColour(c); } catch (e) { console.warn('onColour', e); } } };
+  const worlds = createWorldsPanel({ scene, loco, audio: sound, storage: store, net, current: code, status: () => ({ line: worldLine(code, net), error: netError() }), colour });
+  function setColour(hex, { save: keep = true, tell = true } = {}) {
+    const c = cleanColour(hex); if (disposed) return c;
+    const changed = c !== colour; colour = c; worlds.setColour(c);
+    if (keep && settings && typeof settings.set === 'function') { try { settings.set('colour', c); } catch (e) { console.warn('settings colour', e); } }
+    if (tell && changed) tellColour(c);
+    return c;
+  }
+  // settings.colour changed elsewhere (another page control): follow it, and let main know
+  const offColour = settings && typeof settings.on === 'function' ? settings.on('colour', (v) => { if (!disposed && cleanColour(v) !== colour) setColour(v, { save: false }); }) : null;
+  tellColour(colour);
+  let disposed = false, pendingTravel = null, statusT = 0;
   const saveName = () => world.saveName || ((settings && settings.get ? settings.get('world') : 'world1') + ':' + (settings && settings.get ? settings.get('seed') : 0));
   const scale = () => (loco && loco.scale > 0 ? loco.scale : 1);
 
@@ -181,10 +228,21 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     if (givenRecipes === undefined) { try { recipes = await import('./recipes.js'); } catch (e) { console.warn('recipes.js', e); } }
     panels.recipes = recipes;
     if (givenStations === undefined && world.blockData) {
-      try { const m = await import('./stations.js'); stations = m.createStations(world); ownStations = true; } catch (e) { console.warn('stations.js', e); }
+      try { const m = await import('./stations.js'); if (disposed) return; stations = m.createStations(world); ownStations = true; } catch (e) { console.warn('stations.js', e); }
     }
+    if (disposed) return; // thrown away before it finished loading
     breaker.stations = stations;
+    if (!disposed && stations && stations.onChange && stations.onChange.add) stations.onChange.add(onStationChange);
   })();
+  // A chest or furnace changed (someone else's board, the host's furnace tick, a world merge): the board open on it
+  // shows the new contents. A whole new state object (synced from another player) replaces the board's copy.
+  function onStationChange(x, y, z, state) {
+    const m = panels.model; if (!m || !m.at || m.at.x !== x || m.at.y !== y || m.at.z !== z) return;
+    if (m.kind === 'bench') return;
+    const s = state && typeof state === 'object' ? state : stations && stations.at ? stations.at(x, y, z) : null;
+    if (s && s.kind === m.kind && s !== m.station) { m.station = s; if (m.kind === 'chest' && !Array.isArray(s.slots)) s.slots = new Array(27).fill(null); }
+    if (m.kind !== 'furnace') panels.markDirty(); // furnaces repaint from their own signature (they tick every frame)
+  }
   panels.onStation = (m) => { if (stations && m.at && typeof stations.changed === 'function') stations.changed(m.at.x, m.at.y, m.at.z); };
   breaker.beforeBreak = (x, y, z) => { const m = panels.model; if (m && m.at && m.at.x === x && m.at.y === y && m.at.z === z) dropStacks(panels.close()); };
 
@@ -200,17 +258,21 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
   const targets = [{ p: loco.head, r: 1.0 }, { p: hand.left.tip, r: 1.0 }, { p: hand.right.tip, r: 1.0 }];
 
   // laptop keys that the input object may not give (Tab opens the pack; digits/wheel if input has no hotbarSet; Shift)
+  const winOn = [];
   if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('keydown', (e) => {
+    const on = (type, fn, opt) => { window.addEventListener(type, fn, opt); winOn.push([type, fn, opt]); };
+    on('keydown', (e) => {
       if (e.key === 'Shift') shiftHeld = true;
       if (!input.screen) return;
       if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) tabPressed = true; }
+      else if (e.code === 'KeyM' && !e.repeat) menuKey = true;
       else if (/^Digit[1-9]$/.test(e.code)) ownSet = +e.code.slice(5) - 1;
     });
-    window.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftHeld = false; });
-    window.addEventListener('blur', () => { shiftHeld = false; });
-    window.addEventListener('wheel', (e) => { if (input.screen) ownDelta += Math.sign(e.deltaY); }, { passive: true });
+    on('keyup', (e) => { if (e.key === 'Shift') shiftHeld = false; });
+    on('blur', () => { shiftHeld = false; });
+    on('wheel', (e) => { if (input.screen) ownDelta += Math.sign(e.deltaY); }, { passive: true });
   }
+  let menuKey = false;
 
   // ---- held item in the right hand (sized for the player: S / the anchor's own world scale)
   let heldId = -1, heldMesh = null, heldK = 0, fallbackAnchor = null;
@@ -289,9 +351,9 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     const b = BLOCKS[res.id]; blockColour(res.id, atlas, _col);
     sound.play('break_' + (b.sound || 'stone'), { pos: centre, gain: 0.9 }); fx.burst(centre, null, _col, b.cross ? 5 : 14, 2.2);
     if (input.pulse && side) input.pulse(side, 0.85, 55);
-    if (res.drop != null) drops.spawn(res.drop, 1, centre);
-    if (res.contents) for (const s of res.contents) if (s && s.count > 0) drops.spawn(s.id, s.count, centre);
-    if (res.extra && res.extra.drop != null) drops.spawn(res.extra.drop, 1, _a.set(res.extra.x + 0.5, res.extra.y + 0.3, res.extra.z + 0.5));
+    if (res.drop != null) spawnDrop(res.drop, 1, centre);
+    if (res.contents) for (const s of res.contents) if (s && s.count > 0) spawnDrop(s.id, s.count, centre);
+    if (res.extra && res.extra.drop != null) spawnDrop(res.extra.drop, 1, _a.set(res.extra.x + 0.5, res.extra.y + 0.3, res.extra.z + 0.5));
   }
   // Plants go with any touch of a hand (running through grass, a swipe at a bloom).
   function touchPlants() {
@@ -327,7 +389,7 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     const prev = world.getBlock(x, y, z);
     if (!world.setBlock(x, y, z, id)) return false;
     breaker.forget(x, y, z);
-    if (CROSS[prev] && BLOCKS[prev].drop != null) drops.spawn(BLOCKS[prev].drop, 1, _a.set(x + 0.5, y + 1.1, z + 0.5));
+    if (CROSS[prev] && BLOCKS[prev].drop != null) spawnDrop(BLOCKS[prev].drop, 1, _a.set(x + 0.5, y + 1.1, z + 0.5));
     inventory.remove(inventory.selected, 1);
     sound.play('place_' + (BLOCKS[id].sound || 'stone'), { pos: _e.set(x + 0.5, y + 0.5, z + 0.5), gain: 0.8 }); if (input.pulse) input.pulse('right', 0.55, 35);
     return true;
@@ -393,10 +455,12 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
       state = stations.at(t.x, t.y, t.z); if (!state) return false;
     }
     if (panels.isOpen) dropStacks(panels.close());
+    if (worlds.isOpen) worlds.hide();
     panels.open(kind, { station: state, at: { x: t.x, y: t.y, z: t.z } });
     fx.hideGhost(); placeBuf = 0; return true;
   }
   function inventoryButton(side = 'right') {
+    if (worlds.isOpen) { worlds.hide(); return null; }
     if (panels.isOpen) { dropStacks(panels.close()); return null; }
     const t = findStation(side);
     if (t && openStation(t)) return panels.kind;
@@ -415,6 +479,35 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     panels.point({ pokes, ray: have ? { o: _a, d: _b, click: btn.right.trigDown, alt: btn.right.gripDown, shift: shiftHeld } : null });
     fx.hideGhost(); fx.hideOutline();
   }
+
+  // ---- the WORLDS board (left MENU button, laptop M; also the WORLDS button on the pack)
+  function worldsButton() {
+    if (worlds.isOpen) { worlds.hide(); return false; }
+    if (panels.isOpen) dropStacks(panels.close());
+    worlds.show(); fx.hideGhost(); fx.hideOutline(); placeBuf = 0; return true;
+  }
+  panels.onWorlds = () => { worldsButton(); };
+  function worldsFrame() {
+    const screen = !!input.screen, pokes = screen ? [] : [{ side: 'right', tip: hand.right.tip }, { side: 'left', tip: hand.left.tip }];
+    const have = aimRay(_a, _b);
+    const r = worlds.point({ pokes, ray: have ? { o: _a, d: _b, click: btn.right.trigDown } : null });
+    if (r && r.colour) setColour(r.colour);
+    if (r && r.travel) { if (goTravel(r.travel)) worlds.hide(); } // a failed travel keeps the board up with its reason
+    else if (r && r.close) worlds.hide();
+    fx.hideGhost(); fx.hideOutline();
+  }
+  // The world switch happens after this frame's update (main disposes this gameplay while it builds the next world).
+  function goTravel(to) {
+    if (typeof travel !== 'function') { worlds.model.busy = false; worlds.model.message = "Worlds can't be switched here"; worlds.markDirty(); return false; }
+    pendingTravel = to; hud.showName(to.code ? 'Joining CODE ' + to.code : 'Back to your world'); return true;
+  }
+  function runTravel() {
+    const to = pendingTravel; pendingTravel = null;
+    const fail = (e) => { console.warn('travel', e); if (disposed) return; worlds.model.busy = false; worlds.model.message = "Couldn't switch worlds: " + String(e && e.message || e).slice(0, 60); worlds.markDirty(); hud.showName("Couldn't switch worlds"); };
+    try { const p = travel(to); if (p && typeof p.then === 'function') p.then((ok) => { if (ok === false) fail('try again'); }, fail); } catch (e) { fail(e); }
+  }
+  // 'CODE K7QP · 3 players' on the wrist / laptop bar, refreshed a few times a second
+  function statusLine(dt) { statusT -= dt; if (statusT > 0) return; statusT = 0.5; hud.setStatus(code ? worldLine(code, net) : ''); }
 
   // ---- water: one soft sound per hand at a time (entry splash, then strokes while it sweeps through)
   function waterSound(side, kind, speed, pos) {
@@ -438,7 +531,7 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
 
   function hotbar() {
     let d = 0;
-    if (!panels.isOpen) { d += btn.left.flickDir || 0; if (btn.right.aDown) d += 1; }
+    if (!panels.isOpen && !worlds.isOpen) { d += btn.left.flickDir || 0; if (btn.right.aDown) d += 1; }
     const set = typeof input.hotbarSet === 'number' ? input.hotbarSet : ownSet; ownSet = -1;
     const wheel = typeof input.hotbarDelta === 'number' ? input.hotbarDelta : ownDelta; ownDelta = 0;
     d += wheel;
@@ -457,26 +550,30 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     let go = false;
     if (!r.trig && tapStart >= 0) { go = time - tapStart <= TAP.time && last.right < tapStart && !input.screen; tapStart = -1; }
     const g = !!(input.screen && input.keys && input.keys.has && input.keys.has('KeyG')); if (g && !gWas) go = true; gWas = g;
-    if (!go || panels.isOpen) return;
+    if (!go || panels.isOpen || worlds.isOpen) return;
     const slot = inventory.selected, st = inventory.slots[slot]; if (!st || !(st.count > 0)) return;
     const id = st.id; inventory.remove(slot, 1);
     const S = scale(), f = _b.set(0, 0, -1).applyQuaternion(loco.headRotation); f.y = Math.max(-0.2, f.y); f.normalize();
     _a.copy(loco.head).addScaledVector(f, TAP.ahead * S); _a.y -= 0.25 * S;
     const v = _c.copy(f).multiplyScalar(TAP.speed * Math.sqrt(S)); v.y += TAP.up;
-    drops.spawn(id, 1, _a, v, TAP.delay); sound.play('pop', { pos: _a, gain: 0.35, rate: 0.7 });
+    spawnDrop(id, 1, _a, v, TAP.delay); sound.play('pop', { pos: _a, gain: 0.35, rate: 0.7 });
   }
-  function dropStack(s) { if (!s) return; _a.set(0, 0, -0.4 * scale()).applyQuaternion(loco.headRotation).add(loco.head); drops.spawn(s.id, s.count, _a, _b.set(0, 1, 0), 1.5); }
+  function dropStack(s) { if (!s) return; _a.set(0, 0, -0.4 * scale()).applyQuaternion(loco.headRotation).add(loco.head); spawnDrop(s.id, s.count, _a, _b.set(0, 1, 0), 1.5); }
   function dropStacks(list) { if (Array.isArray(list)) for (const s of list) dropStack(s); else dropStack(list); }
 
   function update(dt) {
-    if (!(dt > 0)) return; time += dt; if (!loaded) load();
+    if (disposed || !(dt > 0)) return; time += dt; if (!loaded) load();
     readButtons(); trackHands(dt); tapToDrop();
     const screen = !!input.screen, S = scale();
     if (typeof (input.right || {}).bDown === 'boolean') tabPressed = false; // the input maps Tab to B itself
+    // MENU opens the worlds board. Some inputs also report Y as MENU: a Y press (left B) is the pack's button, not MENU.
+    const menu = typeof input.menuPressed === 'boolean' ? input.menuPressed : menuKey; menuKey = false; // laptop M: ScreenInput's own, else ours
     if (btn.right.bDown || tabPressed) inventoryButton('right'); else if (btn.left.bDown) inventoryButton('left');
+    else if (menu) worldsButton();
     tabPressed = false;
     hotbar();
-    if (panels.isOpen) panelFrame();
+    if (worlds.isOpen) worldsFrame();
+    else if (panels.isOpen) panelFrame();
     else {
       touchPlants();
       if (screen) laptop(dt); else { fx.hideOutline(); toolSweep(dt); vrPlacing(dt); }
@@ -495,26 +592,29 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     if (fallbackAnchor) { // no hands module: carry the held item at the collided right hand, +Z out of the fist
       const R = loco.right; if (R && R.last) fallbackAnchor.position.copy(R.last); if (R && R.rotation) fallbackAnchor.quaternion.copy(R.rotation).multiply(TURN);
     }
-    hud.crosshairHidden = panels.isOpen; hud.update(dt, screen);
+    statusLine(dt);
+    hud.crosshairHidden = panels.isOpen || worlds.isOpen; hud.update(dt, screen);
     const left = panels.update(dt, screen); if (left) dropStacks(left);
+    worlds.update(dt, screen);
     ambience.update(dt);
     saveT += dt; if (saveT > 10) { saveT = 0; save(); }
+    if (pendingTravel) runTravel(); // last: main may dispose this gameplay right here
   }
   const cracks = [], crackBuf = [{ x: 0, y: 0, z: 0, stage: 0 }, { x: 0, y: 0, z: 0, stage: 0 }];
 
   function onTouch(side, speed, surface, point, normal) {
-    if (!point) return;
+    if (disposed || !point) return;
     const fam = surface && surface.type ? surface.type : 'stone', S = scale();
     if (fam === 'water') { if (speed > WATER_SOUND.entrySpeed * S) waterSound(side, 'splash', speed, point); return; } // the hand went into water
     sound.play('slap_' + fam, { pos: point, gain: Math.max(0.12, Math.min(1, speed / (3.2 * S))) });
-    if (panels.isOpen || input.screen || !btn[side] || !btn[side].trig || !(speed >= STRIKE.minSpeed * S)) return;
+    if (panels.isOpen || worlds.isOpen || input.screen || !btn[side] || !btn[side].trig || !(speed >= STRIKE.minSpeed * S)) return;
     if (!touchedBlock(world, point, normal, surface && typeof surface.id === 'number' ? surface.id : null, cell, S)) return;
     strike(side, cell.x, cell.y, cell.z, swingStrength(speed, S), side === 'right' ? inventory.selectedId() : 0, point, normal);
   }
 
   function invJSON() { const m = panels.model; return inventory.toJSON(m ? m.gridStacks() : null); }
   function save() {
-    if (!loaded) return false;
+    if (!loaded || disposed) return false;
     const h = loco.head; if (!(h && Number.isFinite(h.x + h.y + h.z))) return false;
     return savePlayer(store, saveName(), { head: [h.x, h.y, h.z], yaw: yawOf(loco.headRotation, _c), inv: invJSON(), selected: inventory.selected });
   }
@@ -526,13 +626,36 @@ export function createGameplay({ scene, camera, world, loco, hands = null, input
     return null;
   }
 
+  // Takes everything this gameplay put in the scene, on the camera and in the right hand back out, stops its sound loops
+  // and listeners, and saves the player first (save: false to skip). Safe to call twice. Main then builds a new one.
+  function dispose({ save: doSave = true } = {}) {
+    if (disposed) return; 
+    if (panels.isOpen) { const left = panels.close(); if (Array.isArray(left)) for (const st of left) if (st) inventory.add(st.id, st.count); }
+    if (doSave) { try { save(); } catch (e) { console.warn('save', e); } }
+    disposed = true; pendingTravel = null;
+    if (typeof offColour === 'function') { try { offColour(); } catch { /* fine */ } }
+    for (const [type, fn, opt] of winOn) { try { window.removeEventListener(type, fn, opt); } catch { /* gone */ } } winOn.length = 0;
+    try { ambience.stop(); } catch { /* fine */ }
+    netDrops.dispose();
+    if (stations && stations.onChange && stations.onChange.delete) stations.onChange.delete(onStationChange);
+    if (ownStations && stations && stations.dispose) { try { stations.dispose(); } catch { /* fine */ } }
+    breaker.stations = null; breaker.beforeBreak = null;
+    if (heldMesh) { if (heldMesh.parent) heldMesh.parent.remove(heldMesh); heldMesh = null; } heldId = -1;
+    try { if (hands && hands.hold) hands.hold('right', 0); } catch { /* optional */ }
+    if (fallbackAnchor) { if (fallbackAnchor.parent) fallbackAnchor.parent.remove(fallbackAnchor); fallbackAnchor = null; }
+    drops.dispose(); fx.dispose(); hud.dispose(); panels.dispose(); worlds.dispose();
+    inventory.onChange.clear();
+  }
+
   return {
-    onTouch, update, save, load, inventory, drops, hud, panels, breaker, fx, ambience, ready,
+    onTouch, update, save, load, inventory, drops, hud, panels, breaker, fx, ambience, ready, dispose, worlds, netDrops, code,
+    worldsButton, get worldsOpen() { return worlds.isOpen; }, get disposed() { return disposed; },
+    setColour, get colour() { return colour; }, // laptop / console: gp.setColour('#3366ff') saves it and calls onColour
     get stations() { return stations; }, get recipes() { return recipes; },
     give(id, n = 1) { return inventory.add(id, n); }, // for tests and the debug console (window.__dig.gameplay.give)
     strike, placeAt, inventoryButton, openStation, findStation,
     canPlace: (x, y, z, id) => canPlace(world, x, y, z, placedId(id ?? inventory.selectedId(), x, z, loco.head), loco.head, bodyFor(scale())),
-    closePanel() { if (panels.isOpen) dropStacks(panels.close()); },
+    closePanel() { if (panels.isOpen) dropStacks(panels.close()); if (worlds.isOpen) worlds.hide(); },
     get panelOpen() { return panels.isOpen; },
     get ghost() { return ghost; },
   };

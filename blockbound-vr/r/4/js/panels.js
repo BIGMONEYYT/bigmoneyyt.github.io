@@ -46,6 +46,7 @@ export function panelLayout(kind) {
     L.labels.push({ text: 'fuel', x: x + s / 2, y: 128, align: 'center' }, { text: 'cook', x: x + 224 + s / 2, y: 128, align: 'center' }, { text: 'done', x: x + 486 + BIG / 2, y: 128, align: 'center' });
     bottom = 296;
   }
+  if (kind === 'player') rects.push({ c: 'worlds', i: 0, x: PANEL.w - 246, y: 22, w: 210, h: 60, button: true });
   L.divider = bottom + 20;
   const y0 = bottom + 40;
   for (let r = 0; r < 3; r++) for (let c = 0; c < 9; c++) rects.push({ c: 'inv', i: HOTBAR + r * 9 + c, x: X9 + c * STEP, y: y0 + r * STEP, w: s, h: s });
@@ -223,7 +224,7 @@ export function createPanels({ scene = null, inventory, loco, atlas = null, audi
   const armed = { left: true, right: true }, _v = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _inv = new THREE.Matrix4();
   const scaleOf = () => (loco && loco.scale > 0 ? loco.scale : 1), cookS = () => (api.recipes && api.recipes.COOK_SECONDS) || 10;
   if (inventory && inventory.onChange) inventory.onChange.add(() => { dirty = true; });
-  const api = { recipes, root, dot, boards, onStation: null };
+  const api = { recipes, root, dot, boards, onStation: null, onWorlds: null };
 
   function boardFor(k) {
     let b = boards[k]; if (b) return b;
@@ -267,15 +268,20 @@ export function createPanels({ scene = null, inventory, loco, atlas = null, audi
     if (fill > 0) { g.save(); path(); g.clip(); const h = (b - t) * fill; g.fillStyle = EMBER; g.fillRect(f.x, b - h, f.w, h); g.fillStyle = GOLD; g.fillRect(f.x, b - h * 0.45, f.w, h * 0.45); g.restore(); }
     path(); g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = INK; g.stroke();
   }
+  function drawButton(g, r, text, hot) {
+    rr(g, r.x, r.y, r.w, r.h, 20); g.fillStyle = SKY; g.fill(); g.lineWidth = 5; g.strokeStyle = hot ? GOLD : INK; g.stroke();
+    g.font = `900 30px ${FONT}`; g.fillStyle = INK; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, r.x + r.w / 2, r.y + r.h / 2 + 2);
+  }
   function draw() {
     if (!cur || !cur.g) return; const g = cur.g, L = cur.layout, m = model;
     g.clearRect(0, 0, L.w, L.h); paper(g, 6, 6, L.w - 12, L.h - 12, 44);
     g.font = `900 46px ${FONT}`; g.fillStyle = EMBER; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(L.title, 40, 52);
-    const tw = g.measureText ? g.measureText(L.title).width : L.title.length * 30, room = L.w - 80 - tw - 30;
+    const btnR = L.rects.find((r) => r.c === 'worlds'), right = btnR ? btnR.x - 24 : L.w - 40;
+    const tw = g.measureText ? g.measureText(L.title).width : L.title.length * 30, room = right - 40 - tw - 30;
     const hint = screen ? 'click: pick up / put · right click: half / one · shift: move · Tab closes' : 'poke a slot · grip + poke: half / one · B or Y closes';
     g.font = `700 22px ${FONT}`; const hw = g.measureText ? g.measureText(hint).width : hint.length * 11; if (hw > room) g.font = `700 ${Math.max(14, Math.floor(22 * room / hw))}px ${FONT}`;
     g.fillStyle = INK; g.textAlign = 'right';
-    g.fillText(hint, L.w - 40, 52);
+    g.fillText(hint, right, 52);
     g.font = `800 24px ${FONT}`; g.fillStyle = MOSS; g.textBaseline = 'middle';
     for (const l of L.labels) { g.textAlign = l.align; g.fillText(l.text, l.x, l.y); }
     g.strokeStyle = 'rgba(29,26,22,.35)'; g.lineWidth = 4; g.setLineDash([14, 10]); g.beginPath(); g.moveTo(40, L.divider); g.lineTo(L.w - 40, L.divider); g.stroke(); g.setLineDash([]);
@@ -283,6 +289,7 @@ export function createPanels({ scene = null, inventory, loco, atlas = null, audi
     if (L.arrow) drawArrow(g, L.arrow, kind === 'furnace' ? furnaceProgress(m.station, cookS()).arrow : out ? 1 : 0);
     if (L.flame) drawFlame(g, L.flame, furnaceProgress(m.station, cookS()).flame);
     for (const r of L.rects) {
+      if (r.button) { drawButton(g, r, 'WORLDS', sameRef(r, hover)); continue; }
       const st = r.c === 'out' ? out : m.get(r), isHover = sameRef(r, hover);
       slot(g, r.x, r.y, r.w, st, { hover: isHover, selected: (r.c === 'inv' && r.i === inventory.selected) || ((r.c === 'out' || r.c === 'fout') && !!st), label: r.hot ? String(r.i + 1) : '', atlas });
     }
@@ -318,6 +325,7 @@ export function createPanels({ scene = null, inventory, loco, atlas = null, audi
     let ref = null;
     if (have) { ref = panelSlotAt(kind, (lx / W + 0.5) * L.w, (0.5 - ly / H) * L.h); dot.visible = true; dot.position.set(lx, ly, 0.003); } else dot.visible = false;
     if (!sameRef(ref, hover)) hover = ref ? { c: ref.c, i: ref.i } : null;
+    if (pressed && ref && ref.c === 'worlds') { if (audio) audio.play('click', { gain: 0.5 }); if (api.onWorlds) api.onWorlds(); return { ref, did: true, alt }; }
     if (pressed && ref) {
       const did = model.click(ref, { alt, shift: !!(ray && ray.shift) || shift });
       if (audio) audio.play('click', { gain: did ? 0.5 : 0.18, rate: did ? 1 : 0.7 });
@@ -346,6 +354,12 @@ export function createPanels({ scene = null, inventory, loco, atlas = null, audi
     set shift(v) { shift = !!v; },
     markDirty() { dirty = true; },
     layout: panelLayout,
+    // Removes the boards from the scene. Close first (dispose does not give grid items back).
+    dispose() {
+      model = null; cur = null; kind = null; if (scene) scene.remove(root);
+      for (const k in boards) { const b = boards[k]; root.remove(b.mesh); b.mesh.geometry.dispose(); b.mesh.material.dispose(); if (b.tex) b.tex.dispose(); delete boards[k]; }
+      dot.geometry.dispose(); dot.material.dispose();
+    },
   };
   Object.defineProperties(api, Object.getOwnPropertyDescriptors(more)); // keeps the getters live (Object.assign would not)
   return api;

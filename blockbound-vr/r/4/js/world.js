@@ -2,6 +2,21 @@
 // world (terrain materials, sun + moon with a following shadow map, hemisphere light, fog, sky, clouds, water).
 // world.blockData get/set/delete(x, y, z): plain objects per cell (chest contents, furnace state), saved with the edits and
 // cleared by setBlock when the cell gets a block of another `base`; onChange listeners then get that data as a 6th argument.
+// Update 3 (shared code worlds): every edit and every block data change carries a time t (ms, the editor's clock, plus a
+// fraction 1..1023/1024 from the editor's id so two players never tie). The newest t per cell wins when copies meet:
+//   world.setBlock(x, y, z, id, { remote, t, bulk })   remote edits are applied only when newer than what the cell has (also
+//       into chunks that aren't loaded: they are kept in the store and appear when the chunk loads), and never echoed.
+//       bulk (sync merges): the chunk re-meshes ~250 ms after the last cell instead of at once.
+//       Local edits get a fresh t that is always newer than the cell's current one (clock skew can't lose your edit).
+//   world.onChange listeners: (x, y, z, oldId, newId, cleared, meta { remote, t })
+//   world.blockData.set(x, y, z, obj, { remote, t, force }) / delete(x, y, z, { remote, t }) / time(x, y, z)
+//   world.onDataChange listeners: (x, y, z, obj | undefined, meta { remote, t }) for blockData set/delete calls (not for
+//       data cleared by setBlock: every copy clears that itself). A remote set of a cell that already holds an object
+//       rewrites that object in place, so panels and stations keep their reference.
+//   world.setEditor(id) picks the tie-break fraction (sync calls it with net.me.id); world.stamp(after) -> a new local t.
+// seedFromCode(code) -> the seed of a code world (stable 32-bit hash, never 0).
+// world.dispose() frees workers, meshes, materials, textures, the shadow map, sky objects and listeners, and closes the
+// store after a last save (returns that promise), so main can switch worlds in place many times.
 // timeOfDay: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight. A full day is 20 minutes (12.5 min day, 7.5 min night).
 import * as THREE from 'three';
 import { B, BLOCKS, AIR, UNLOADED, SOLID, CROSS, LIQUID, OPAQUE } from './blocks.js';
@@ -18,10 +33,25 @@ const DAY_SECONDS = 750, NIGHT_SECONDS = 450;
 const SHADOW_BOX = 40;
 const LEAFY = (id) => id === B.OAK_LEAVES || id === B.PINE_LEAVES;
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const tnum = (t) => (Number.isFinite(+t) ? +t : 0);
+const clone = (o) => (o === null || o === undefined ? o : JSON.parse(JSON.stringify(o)));
+
+// FNV-1a over the text, then a final avalanche; never 0 (0 means "pick a seed" in settings)
+export function hash32(text) {
+  let h = 0x811c9dc5; text = String(text);
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d); h ^= h >>> 15; h = Math.imul(h, 0x846ca68b); h ^= h >>> 16;
+  return h >>> 0;
+}
+export function seedFromCode(code) { const h = hash32('blockbound-code:' + String(code || '').trim().toUpperCase()); return h || 0x9e3779b9; }
+// the tie-break fraction of an editor: 1..1023 / 1024 (exact in a double next to a ms timestamp)
+export function editorFraction(id) { return id === undefined || id === null || id === '' ? 0 : (1 + (hash32('ed:' + id) % 1023)) / 1024; }
+// is edit (t, id) newer than what a cell has (tOld, idOld)? Equal times (old saves, t = 0) fall back to the bigger id.
+export function newerEdit(t, id, tOld, idOld) { return t > tOld || (t === tOld && idOld !== undefined && id > idOld); }
 
 // ---------------------------------------------------------------- worker pool (inline fallback when there is no Worker)
 function createPool(seed, size = 2) {
-  const queue = [], inflight = new Map(); let nextId = 1;
+  const queue = [], inflight = new Map(); let nextId = 1, dead = false;
   const workers = [];
   if (typeof Worker !== 'undefined') {
     for (let i = 0; i < size; i++) {
@@ -38,6 +68,7 @@ function createPool(seed, size = 2) {
   function runInline(job) { // node tests / old browsers: same pure functions, one job per macrotask
     inlineBusy = true;
     setTimeout(() => {
+      if (dead) { inlineBusy = false; return; }
       try {
         const m = job.msg; let d;
         if (m.type === 'gen') { if (!gen) gen = createGenerator(seed); const r = gen.generate(m.cx, m.cz); d = { id: job.id, vox: r.vox, tint: r.tint }; }
@@ -48,7 +79,7 @@ function createPool(seed, size = 2) {
     }, 0);
   }
   function pump() {
-    while (queue.length) {
+    while (queue.length && !dead) {
       const live = workers.filter((s) => !s.dead);
       if (!live.length) { if (inlineBusy) return; runInline(queue.shift()); return; }
       let best = null; for (const s of live) if (s.busy < 2 && (!best || s.busy < best.busy)) best = s;
@@ -58,9 +89,11 @@ function createPool(seed, size = 2) {
     }
   }
   function run(msg, { priority = false, transfer } = {}) {
+    if (dead) return new Promise(() => {}); // a disposed world: the job never finishes (nothing waits on it any more)
     return new Promise((resolve, reject) => { const job = { id: nextId++, msg, resolve, reject, transfer }; msg.id = job.id; if (priority) queue.unshift(job); else queue.push(job); pump(); });
   }
-  return { run, pending: () => queue.length + inflight.size + (inlineBusy ? 1 : 0), queued: () => queue.length, free: () => { const live = workers.filter((s) => !s.dead); return live.length ? live.reduce((n, s) => n + Math.max(0, 2 - s.busy), 0) - queue.length : inlineBusy || queue.length ? 0 : 1; }, workers: workers.length, terminate() { for (const s of workers) s.w.terminate(); } };
+  return { run, pending: () => queue.length + inflight.size + (inlineBusy ? 1 : 0), queued: () => queue.length, free: () => { const live = workers.filter((s) => !s.dead); return live.length ? live.reduce((n, s) => n + Math.max(0, 2 - s.busy), 0) - queue.length : inlineBusy || queue.length ? 0 : 1; }, workers: workers.length, get alive() { return dead ? 0 : workers.filter((s) => !s.dead).length; },
+    terminate() { dead = true; queue.length = 0; inflight.clear(); for (const s of workers) { s.w.onmessage = s.w.onerror = null; s.w.terminate(); s.dead = true; } gen = null; } };
 }
 
 // ---------------------------------------------------------------- terrain materials (Lambert + array texture)
@@ -103,7 +136,7 @@ function depthMaterial(tex) { // shadow caster for cut-out blocks and plants: ho
 }
 
 // ---------------------------------------------------------------- the world
-export async function createWorld({ scene, renderer = null, camera = null, seed = 1, saveName = 'world', settings = null, onProgress = null, store: storeIn = null, workers = 2 } = {}) {
+export async function createWorld({ scene, renderer = null, camera = null, seed = 1, saveName = 'world', settings = null, onProgress = null, store: storeIn = null, workers = 2, clock = () => Date.now() } = {}) {
   const prog = (p) => { try { onProgress && onProgress(p); } catch { /* ui only */ } };
   const setting = (k, d) => { try { const v = settings && settings.get(k); return v === undefined || v === null ? d : v; } catch { return d; } };
   seed = seed >>> 0 || 1;
@@ -178,8 +211,9 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     m.userData.kind = kind; m.userData.quads = part.quads;
     return m;
   }
-  function disposeMeshes(c) {
-    for (const m of c.meshes) { root.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+  let disposing = false;
+  function disposeMeshes(c) { // the shared index buffer stays alive until the world goes (then the renderer frees it too)
+    for (const m of c.meshes) { root.remove(m); if (!disposing) m.geometry.index = null; m.geometry.dispose(); }
     c.meshes = []; stats.triangles -= c.tris; c.tris = 0;
   }
   function applyMesh(c, r, ver) {
@@ -225,19 +259,51 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     for (const c of dirtyNow) { dirtyLazy.delete(c); if (chunks.get(c.k) === c && neighboursReady(c)) requestMesh(c, true); }
     dirtyNow.clear();
   }
-  function setBlock(x, y, z, id) {
+  // ---- edit times
+  let editorFrac = 0;
+  function stamp(after = -1) { // a new local t, strictly newer than `after`
+    let ms = Math.floor(tnum(clock())); const a = Math.floor(tnum(after));
+    if (ms <= a) ms = a + 1;
+    return ms + editorFrac;
+  }
+  function fire(x, y, z, old, id, cleared, meta) { for (const fn of onChange) { try { fn(x, y, z, old, id, cleared, meta); } catch (e) { console.error('world.onChange listener', e); } } }
+  function setBlock(x, y, z, id, meta) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); id = id | 0;
-    if (y < 0 || y >= CH) return false;
-    const cx = x >> 4, cz = z >> 4, c = chunkAt(cx, cz); if (!c || !c.vox) return false;
-    const lx = x & 15, lz = z & 15, i = lx + (lz << 4) + (y << 8), old = c.vox[i];
-    if (old === id) return false;
-    c.vox[i] = id; store.record(cx, cz, i, id);
+    if (disposed || y < 0 || y >= CH || id < 0 || id > 255 || id === UNLOADED) return false;
+    const remote = !!(meta && meta.remote);
+    const cx = x >> 4, cz = z >> 4, c = chunkAt(cx, cz);
+    const lx = x & 15, lz = z & 15, i = lx + (lz << 4) + (y << 8), tOld = store.timeOf(cx, cz, i);
+    if (!c || !c.vox) { // not loaded (or still generating): a remote edit waits in the store and appears when the chunk loads
+      if (!remote) return false;
+      const t = tnum(meta.t), ed = store.get(cx, cz), idOld = ed ? ed.get(i) : undefined;
+      if (!newerEdit(t, id, tOld, idOld)) return false;
+      store.record(cx, cz, i, id, t);
+      const b = BLOCKS[id];
+      if (!(b && b.station) && store.getData(cx, cz, i) !== undefined && store.dataTime(cx, cz, i) <= t) store.deleteData(cx, cz, i, t);
+      return true;
+    }
+    const old = c.vox[i];
+    let t;
+    if (remote) {
+      t = tnum(meta.t);
+      if (!newerEdit(t, id, tOld, old)) return false;
+      if (old === id) { store.record(cx, cz, i, id, t); return false; } // same block, newer time: only the time changes
+    } else {
+      if (old === id) return false;
+      t = stamp(Math.max(tOld, store.dataTime(cx, cz, i)));
+    }
+    c.vox[i] = id; store.record(cx, cz, i, id, t);
     // block data belongs to the block: a different block (other `base`) clears it. A furnace lighting up keeps it.
+    // A remote edit keeps data that is newer than itself (the data arrived first).
     let cleared;
-    if (baseOf(old) !== baseOf(id)) { cleared = store.getData(cx, cz, i); if (cleared !== undefined) store.deleteData(cx, cz, i); }
+    if (baseOf(old) !== baseOf(id)) {
+      const d = store.getData(cx, cz, i);
+      if (d !== undefined && (!remote || store.dataTime(cx, cz, i) <= t)) { cleared = d; store.deleteData(cx, cz, i, t); }
+    }
     const e0 = lx === 0 ? -1 : lx === 15 ? 1 : 0, f0 = lz === 0 ? -1 : lz === 15 ? 1 : 0;
-    markDirty(cx, cz, false);
-    if (e0) markDirty(cx + e0, cz, false); if (f0) markDirty(cx, cz + f0, false); if (e0 && f0) markDirty(cx + e0, cz + f0, false);
+    const soon = !(remote && meta.bulk); // a merge brings many cells over several frames: re-mesh once they settle
+    markDirty(cx, cz, !soon);
+    if (e0) markDirty(cx + e0, cz, !soon); if (f0) markDirty(cx, cz + f0, !soon); if (e0 && f0) markDirty(cx + e0, cz + f0, !soon);
     if (OPAQUE[old] !== OPAQUE[id] || LEAFY(old) !== LEAFY(id)) { // sky light can change up to 14 blocks away, into the other neighbours
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         if ((!dx && !dz) || ((!dx || dx === e0) && (!dz || dz === f0))) continue; // the chunk itself and the ones re-meshed now
@@ -246,18 +312,55 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
       }
     }
     if (!flushQueued) { flushQueued = true; (typeof queueMicrotask === 'function' ? queueMicrotask : (f) => Promise.resolve().then(f))(flushEdits); }
-    for (const fn of onChange) { try { if (cleared === undefined) fn(x, y, z, old, id); else fn(x, y, z, old, id, cleared); } catch (e) { console.error('world.onChange listener', e); } }
+    fire(x, y, z, old, id, cleared, { remote, t });
     return true;
   }
 
   // ---- block data (chest contents, furnace state): plain JSON-able objects per cell, saved with the edits
   const baseOf = (id) => { const b = BLOCKS[id]; return b ? b.base : id; };
   const cell = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return y < 0 || y >= CH ? null : [x >> 4, z >> 4, (x & 15) + ((z & 15) << 4) + (y << 8)]; };
+  const onDataChange = new Set();
+  function fireData(x, y, z, obj, meta) { for (const fn of onDataChange) { try { fn(x, y, z, obj, meta); } catch (e) { console.error('world.onDataChange listener', e); } } }
+  // a remote object for a cell: rewrite the object the cell already holds (same reference for panels and stations)
+  function adopt(cur, obj) {
+    const o = clone(obj);
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur) || !o || typeof o !== 'object' || Array.isArray(o)) return o;
+    for (const k of Object.keys(cur)) delete cur[k];
+    return Object.assign(cur, o);
+  }
   const blockData = {
     get(x, y, z) { const c = cell(x, y, z); return c ? store.getData(c[0], c[1], c[2]) : undefined; },
-    // store obj (again) for the cell; call it after changing an object you got from get() so the change is saved
-    set(x, y, z, obj) { const c = cell(x, y, z); if (!c) return false; if (obj === undefined || obj === null) return store.deleteData(c[0], c[1], c[2]); store.setData(c[0], c[1], c[2], obj); return true; },
-    delete(x, y, z) { const c = cell(x, y, z); return c ? store.deleteData(c[0], c[1], c[2]) : false; },
+    // store obj (again) for the cell; call it after changing an object you got from get() so the change is saved (and sent).
+    // meta.remote: from another player, applied only if newer than the cell's data (or always with meta.force: the host's
+    // word). meta.t: keep this time (remote, or a local rewrite that must not look like a new change, e.g. a cleanup).
+    set(x, y, z, obj, meta) {
+      const c = cell(x, y, z); if (!c) return false;
+      if (obj === undefined || obj === null) return blockData.delete(x, y, z, meta);
+      const remote = !!(meta && meta.remote), tOld = store.dataTime(c[0], c[1], c[2]);
+      let t;
+      if (remote) {
+        t = tnum(meta.t);
+        const cur = store.getData(c[0], c[1], c[2]); // equal times (old saves): a removal wins, else the bigger JSON
+        if (!meta.force && !(t > tOld || (t === tOld && cur !== undefined && JSON.stringify(obj) > JSON.stringify(cur)))) return false;
+        obj = adopt(store.getData(c[0], c[1], c[2]), obj);
+      } else t = meta && Number.isFinite(meta.t) ? meta.t : stamp(tOld);
+      store.setData(c[0], c[1], c[2], obj, t);
+      if (!(meta && meta.quiet)) fireData(Math.floor(x), Math.floor(y), Math.floor(z), obj, { remote, t });
+      return true;
+    },
+    delete(x, y, z, meta) {
+      const c = cell(x, y, z); if (!c) return false;
+      const remote = !!(meta && meta.remote), tOld = store.dataTime(c[0], c[1], c[2]);
+      let t;
+      if (remote) { t = tnum(meta.t); if (!meta.force && !(t > tOld || (t === tOld && store.getData(c[0], c[1], c[2]) !== undefined))) return false; }
+      else t = meta && Number.isFinite(meta.t) ? meta.t : stamp(tOld);
+      const had = store.deleteData(c[0], c[1], c[2], t, remote);
+      if (!had && !remote) return false;
+      if (!(meta && meta.quiet)) fireData(Math.floor(x), Math.floor(y), Math.floor(z), undefined, { remote, t });
+      return remote || had;
+    },
+    // t of the cell's data (or of its removal); -1 = never had any
+    time(x, y, z) { const c = cell(x, y, z); return c ? store.dataTime(c[0], c[1], c[2]) : -1; },
     // every cell with data: yields [x, y, z, obj]
     *all() { for (const [cx, cz, i, v] of store.allData()) yield [cx * CS + (i & 15), i >> 8, cz * CS + ((i >> 4) & 15), v]; },
   };
@@ -318,6 +421,7 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
     const cx = Math.floor(x / CS), cz = Math.floor(z / CS), r = Math.max(0, radius | 0), list = [];
     for (let dz = -r - 1; dz <= r + 1; dz++) for (let dx = -r - 1; dx <= r + 1; dx++) list.push({ cx: cx + dx, cz: cz + dz, d2: dx * dx + dz * dz, mesh: Math.abs(dx) <= r && Math.abs(dz) <= r });
     list.sort((a, b) => a.d2 - b.d2);
+    if (disposed) return Promise.resolve();
     return new Promise((resolve) => {
       waiters.push({ cx, cz, r, list, resolve });
       if (!focus) focus = new V3(x + 0.5, 64, z + 0.5);
@@ -366,6 +470,7 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
 
   // ---- update
   function update(dt, headPos) {
+    if (disposed) return;
     dt = Math.min(Math.max(dt || 0, 0), 0.25); updatedAt = now();
     const head = headPos || focus || new V3(); if (!focus) focus = new V3(); focus.copy(head);
     time.value += dt;
@@ -406,21 +511,38 @@ export async function createWorld({ scene, renderer = null, camera = null, seed 
   const autosave = setInterval(() => { if (store.dirty && !saving) save().catch(() => {}); }, 5000);
   if (autosave && autosave.unref) autosave.unref();
 
+  let disposed = null;
   function dispose() {
-    clearInterval(autosave); if (pumpTimer) clearTimeout(pumpTimer); pool.terminate(); for (const u of unsub) u && u();
-    for (const c of [...chunks.values()]) unload(c);
-    if (scene) scene.remove(root, sun, sun.target, hemi, sky.dome, sky.clouds);
+    if (disposed) return disposed;
+    clearInterval(autosave); if (pumpTimer) clearTimeout(pumpTimer); pumpTimer = null; pool.terminate();
+    for (const u of unsub) { try { u && u(); } catch { /* gone */ } } unsub.length = 0;
+    disposing = true; for (const c of [...chunks.values()]) unload(c); chunks.clear(); lastChunk = null; results.length = 0; dirtyNow.clear(); dirtyLazy.clear();
+    for (const w of waiters.splice(0)) w.resolve(); // nobody waits on a world that is gone
+    if (scene) { scene.remove(root, sun, sun.target, hemi, sky.dome, sky.clouds); if (scene.fog === fog) scene.fog = null; }
+    for (const m of Object.values(mats)) m.dispose();
+    cutDepth.dispose(); blockMaterial.dispose();
+    tx.array.dispose(); tx.atlas.texture.dispose();
+    sky.dome.geometry.dispose(); sky.dome.material.dispose(); sky.clouds.geometry.dispose(); sky.clouds.material.dispose();
+    if (sun.dispose) sun.dispose(); else if (sun.shadow && sun.shadow.map) sun.shadow.map.dispose();
+    if (hemi.dispose) hemi.dispose();
+    onChange.clear(); onDataChange.clear();
+    store.setMeta('tod', timeOfDay);
+    disposed = (store.close ? store.close() : store.flush()).catch((e) => console.warn('BLOCKBOUND last save failed', e && e.message));
+    return disposed;
   }
 
   lighting(0, new V3(0, 64, 0));
   prog(1);
   const world = {
-    getBlock, setBlock, onChange, blockData, isLoaded, raycast, update, ready, spawnPoint, surfaceY,
+    getBlock, setBlock, onChange, onDataChange, blockData, stamp, isLoaded, raycast, update, ready, spawnPoint, surfaceY,
     isWater: (x, y, z) => LIQUID[getBlock(x, y, z)] === 1,
     underwater, saveName, biomeAt: (x, z) => gen.biomeAt(x, z), save, stats, sunDir,
     atlas: tx.atlas, blockMaterial, terrainMaterials: mats, textures: tx, sun, hemi, sky, root, gen, store, seed, SEA, dispose,
     get timeOfDay() { return timeOfDay; }, set timeOfDay(v) { timeOfDay = ((Number(v) % 1) + 1) % 1; },
     get chunkCount() { return chunks.size; },
+    get disposed() { return !!disposed; },
+    setEditor(id) { editorFrac = editorFraction(id); }, get editorFraction() { return editorFrac; },
+    pool: { get workers() { return pool.workers; }, get alive() { return pool.alive; }, pending: () => pool.pending() },
     _chunks: chunks,
   };
   return world;

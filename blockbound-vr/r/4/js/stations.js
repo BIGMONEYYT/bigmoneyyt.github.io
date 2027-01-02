@@ -16,7 +16,11 @@
 //   st.onChange          Set of listeners (x, y, z, state) — an open panel redraws on it (fires every tick while a furnace
 //                        burns, so throttle drawing if needed)
 //   st.furnaces()        [[x, y, z, state], ...] known furnaces (debug/tests)
+//   st.setAuthority(bool) shared worlds: only the host ticks furnaces (default true = solo). Without authority update()
+//                        only forgets stale entries; the fire, cooking and the lit/unlit swap arrive from the host.
 //   st.dispose()
+// Changes from other players (world.onDataChange with meta.remote) update the known furnaces and fire onChange too, so an
+// open chest or furnace panel redraws when a friend uses the same station (the state object keeps its reference).
 // Furnace rules: an item cooks for COOK_SECONDS (10 s) while fuel burns; a new fuel item is taken only when the fire is out,
 // the input can be smelted and the output has room (same item, under 64). Without fire a half-cooked item cools back.
 import { BLOCKS, B, UNLOADED, withFacing } from './blocks.js';
@@ -73,13 +77,17 @@ export function createStations(world) {
   const furnaces = new Map(); // key -> { x, y, z, s }
   const pending = new Map(); // key -> { stacks, t } contents of stations broken before broken() was asked
   const onChange = new Set();
-  let clock = 0;
+  let clock = 0, authority = true;
 
   const kindAt = (x, y, z) => { const b = BLOCKS[world.getBlock(x, y, z)]; return b && b.station ? b.station : null; };
   const notify = (x, y, z, s) => { for (const fn of onChange) { try { fn(x, y, z, s); } catch (e) { console.error('stations.onChange listener', e); } } };
 
   // furnaces saved earlier (the store holds every chunk's data, loaded or not)
-  if (bd.all) for (const [x, y, z, o] of bd.all()) if (o && o.kind === 'furnace') { const s = cleanFurnace(o); bd.set(x, y, z, s); furnaces.set(key(x, y, z), { x, y, z, s }); }
+  // (the cleanup keeps the data's time: loading a world is not a change that should win a merge)
+  if (bd.all) for (const [x, y, z, o] of [...bd.all()]) if (o && o.kind === 'furnace') {
+    const s = cleanFurnace(o), t = bd.time ? bd.time(x, y, z) : undefined;
+    bd.set(x, y, z, s, { t: t >= 0 ? t : 0, quiet: true }); furnaces.set(key(x, y, z), { x, y, z, s });
+  }
 
   function at(x, y, z) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
@@ -122,9 +130,19 @@ export function createStations(world) {
   }
   world.onChange.add(onWorldChange);
 
+  // another player changed a chest or furnace (through sync): keep our furnace list right and let open panels redraw
+  function onData(x, y, z, obj, meta) {
+    if (!meta || !meta.remote) return;
+    const k = key(x, y, z);
+    if (obj && obj.kind === 'furnace') furnaces.set(k, { x, y, z, s: obj });
+    else if (!obj) furnaces.delete(k);
+    if (!obj || obj.kind === 'chest' || obj.kind === 'furnace') notify(x, y, z, obj || null);
+  }
+  if (world.onDataChange) world.onDataChange.add(onData);
+
   function update(dt) {
     dt = Math.min(Math.max(0, dt || 0), MAX_DT); clock += dt;
-    for (const [k, e] of furnaces) {
+    if (authority) for (const [k, e] of furnaces) {
       const id = world.getBlock(e.x, e.y, e.z);
       if (id === UNLOADED) continue; // chunk not loaded: the fire waits
       const b = BLOCKS[id];
@@ -143,7 +161,8 @@ export function createStations(world) {
 
   return {
     at, changed, broken, update, onChange, CHEST_SLOTS,
+    setAuthority(v) { authority = !!v; }, get authority() { return authority; },
     furnaces: () => [...furnaces.values()].map((e) => [e.x, e.y, e.z, e.s]),
-    dispose() { world.onChange.delete(onWorldChange); onChange.clear(); furnaces.clear(); pending.clear(); },
+    dispose() { world.onChange.delete(onWorldChange); if (world.onDataChange) world.onDataChange.delete(onData); onChange.clear(); furnaces.clear(); pending.clear(); },
   };
 }
