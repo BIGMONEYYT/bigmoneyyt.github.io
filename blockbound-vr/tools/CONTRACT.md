@@ -1,0 +1,170 @@
+# BLOCKBOUND — design contract (stage one)
+
+BLOCKBOUND is an ORIGINAL block-world survival/building game for Meta Quest 3 / 3S in the browser (WebXR, three.js r180,
+no build step, GitHub Pages). You are a blocky ape in a huge generated world and you move ONLY with your arms, Gilla style
+(arm-swing, no joystick walking, no teleport). You mine, pick up what drops, build, and later craft and survive with friends.
+
+## Originality rules (hard)
+This is NOT a Minecraft recreation. Genre mechanics (voxel world, chunks, mining, placing, hotbar, crafting) are fine.
+Do NOT use or imitate: Minecraft's name, logo, textures (no copying the look of grass_block, the creeper face, etc.),
+sounds, fonts, UI layouts (no grey slotted Minecraft inventory look), characters (Steve/Alex, creepers, Endermen,
+villagers…), splash text or any of its assets. Our names are in js/blocks.js (Corerock, Glint Ore, Ember Bloom…).
+Textures are painted in code by us with our own palette: warmer, chunkier, hand-painted-pixel style, 16x16.
+HUD style: warm paper/ink look, rounded chunky slots, our own colours (see the palette below).
+
+Palette for UI: ink #1d1a16, paper #efe3c6, moss #5f8f3a, ember #d2572b, sky #7fb6e6, gold #e7b43c.
+
+## Scale and world
+- 1 block = 1 metre. World height 0..127 (Y up). Sea level = 40. Y=0 is Corerock (unbreakable).
+- Chunks are 16 x 16 columns, 128 tall, stored as Uint8Array(16*16*128) of block ids, index = x + z*16 + y*256
+  (x,z local 0..15). Rendered as sections of 16 high so empty/underground sections can be skipped and culled.
+- Infinite in x/z (practically ±30 000), deterministic from a 32-bit seed.
+- Block table: js/blocks.js (shared, owned by the lead; ask before changing; ids are saved, never renumber).
+
+## Files (blockbound/r/1/js/) and owners
+| file | owner | what |
+|---|---|---|
+| blocks.js, settings.js, main.js, ../../index.html | lead | table, settings, boot + loop + XR session |
+| world.js, worldgen.js, mesher.js, worker.js, textures.js, sky.js, water.js, store.js | A | terrain, meshing, rendering, lighting, saving edits |
+| voxelcollider.js, locomotion.js, xrinput.js, hands.js | B | arm-swing movement against voxels, input, hands |
+| gameplay.js, inventory.js, items.js, drops.js, hud.js, audio.js | C | break/place, drops, pickup, hotbar, sounds, player save |
+Each owner may add more files with their own prefix idea, but must not edit another owner's files. Need a change in
+someone else's file? Write it in your final report for the lead.
+
+All modules are ES modules importing three as `import * as THREE from 'three'` (index.html has the import map to
+./r/1/vendor/three.module.min.js). No other libraries. No network fetches other than our own files.
+
+## Interfaces
+
+### world.js (A)
+```js
+export async function createWorld({ scene, renderer, camera, seed, saveName, settings, onProgress }) // -> world
+world.getBlock(x, y, z)            // integer world coords -> id; y<0 -> CORE, y>127 -> AIR, not loaded -> UNLOADED (255)
+world.setBlock(x, y, z, id)        // -> true if changed. Re-meshes the chunk (and neighbours on borders) fast (<1 frame
+                                   //    budget on main thread; meshing may be async in the worker but must appear within ~100 ms).
+                                   //    Records the edit for saving. Calls every world.onChange listener (x,y,z,oldId,newId).
+world.onChange                     // Set of listeners (x,y,z,oldId,newId) — multiplayer (stage 4) will hook here.
+world.isLoaded(x, z)               // chunk with this column is loaded (voxels present)
+world.raycast(origin, dir, maxDist, { liquids=false } = {}) // voxel DDA over solid/cross blocks (and water if liquids)
+                                   // -> { x, y, z, id, nx, ny, nz, point: Vector3, distance } | null
+world.update(dt, headPos)          // stream chunks around headPos (view distance from settings.viewDistance, nearest first,
+                                   // limited work per frame), move the sun/shadow camera, animate water/sky, day cycle
+world.ready(x, z, radius=2)        // Promise: resolves when the chunks within radius (in chunks) of column x,z are loaded AND meshed
+world.spawnPoint()                 // Vector3 of a good HEAD position: dry land near (0,0), 1.2 m above the ground block top
+world.surfaceY(x, z)               // y of the top solid block in that column (loaded chunks), or -1
+world.isWater(x, y, z)             // convenience for float coords (floors them)
+world.underwater(headPos)          // true when the head is inside a water block (main tints the view)
+world.atlas                        // { texture: THREE.Texture, uv(tileName) -> [u0, v0, u1, v1] } for held/dropped item cubes
+world.blockMaterial                // the opaque block material (items and the crack overlay reuse its look)
+world.sunDir                       // Vector3 toward the sun (for sounds/ambience decisions, later mob AI)
+world.timeOfDay                    // 0..1 (0.25 = noon-ish sunrise→noon ordering is A's choice, document it)
+world.biomeAt(x, z)                // 'forest'|'plains'|'desert'|'snow'|'mountains'|'ocean'|'beach' — used for ambience
+world.save()                       // Promise: flush edits to storage now (also done automatically every ~5 s and on pagehide)
+world.stats                        // { chunks, triangles, pending } for the debug line
+```
+- Generation + meshing run in a module Web Worker pool (2 workers; `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })`).
+  Main thread keeps each chunk's voxels for gameplay/collision. Pure functions (worldgen.js, mesher.js) must also import
+  and run in node for tests.
+- Biomes: forest (oak trees, tall grass, blooms), plains, desert (sand, sandstone under, cactus, dry bush), snow (snowy grass,
+  pines, frozen ice on water), mountains (high stone peaks with snow caps), ocean (deep water, sand/gravel/clay floor),
+  beaches. Smooth transitions, large scale (biomes hundreds of metres across). Caves: 3D noise worms/cheese caves, some
+  open to the surface; ores by depth (coal common, iron mid, gold deep, glint rare deepest). No caves cut under water
+  (or seal them) so oceans don't drain visually.
+- Lighting: sun directional light + hemisphere/ambient, per-vertex ambient occlusion, a sky-light value so caves and
+  overhangs go dark (cave entrances fade). Sun shadows (settings.shadows) from one directional shadow map that follows the
+  player (~40 m), updated each frame or every other frame. Fog that matches the sky so chunk edges fade out.
+  Day/night cycle (about 20 minutes per day); nights dim but still playable, moon and stars.
+- Water: own transparent mesh per chunk (top surface slightly below block top, sides where water meets air), animated
+  waves in the shader, fresnel sky reflection, sun glint. Underwater: blue fog tint (main asks world.underwater).
+- Leaves/glass/ice cut-out or alpha-tested (no sorting problems). Cross plants sway gently in the vertex shader.
+- Saving (store.js): edits per chunk in IndexedDB database 'blockbound', store per saveName, key "cx,cz" -> compact edits
+  (only changed cells, so the save stays small). Applied when the chunk is generated. Falls back to memory if
+  IndexedDB is missing.
+- Performance budget (Quest 3S): 72 fps, < 150 draw calls, < 700k triangles visible at view distance 5. Don't block a
+  frame for more than ~4 ms with chunk work.
+
+### voxelcollider.js / locomotion.js / xrinput.js / hands.js (B)
+```js
+export class VoxelCollider { constructor(world) }   // same queries as GUTSWING's Collider (locomotion.js):
+//   sphereCast(origin, r, dir, dist, hit) rayCast(origin, dir, dist, hit) penetration(start, end, r, outNormal)
+//   gather(start, end, r) with _list/_listN, surfaceOf(face) -> { type: blocks[id].sound, id, slip }
+//   face in Hit = the block id hit (or any int surfaceOf understands). Unity-like rules: ignore back faces and shapes
+//   the cast starts inside; solid = blocks.SOLID[id] (UNLOADED is solid).
+```
+- locomotion.js: keep GUTSWING's ported Player.cs core and its current gains (pushGain 1.92, wallGain 1.65,
+  maxJumpSpeed 8.64 …). The user wants it FASTER and more powerful than Gorilla Tag — the GUTSWING gains already are
+  (that is the Gilla feel they asked for). Remove the three-mesh-bvh dependency (the triangle Collider class can be
+  dropped). Add: swimming (buoyancy, water drag, strokes with the hands inside water push you — arm-swing swimming),
+  a `loco.inWater` flag and `loco.headInWater`. Ice uses slip from blocks.js. Keep `onTouch(side, speed, surface, point, normal)`.
+- xrinput.js: XRInput and ScreenInput (laptop test) giving, per hand (`input.left`, `input.right`):
+  `pos, quat` (rig space), `trigger` 0..1, `grip` 0..1, `stick {x, y}`, `a`/`b` held (A/X, B/Y), plus edge flags
+  `triggerDown, gripDown, gripUp, aDown, bDown` (true for the one frame they were pressed/released), `connected, regained`,
+  `fingers {index, grip, thumb}`; `input.head {pos, quat}`; `input.turnAxis` (right stick x); `input.pulse(side, strength, ms)`;
+  `input.menuPressed` (left menu button / Y edge). ScreenInput: WASD + mouse look drive the fake arms (like GUTSWING),
+  Space jump, E climb; mouse left = right hand trigger (swing/hit), mouse right = right grip (place), wheel and 1–9 =
+  hotbar (`input.hotbarDelta`, `input.hotbarSet` = -1 or 0..8), `input.aim {pos, quat, ok}` = head ray on the laptop
+  and the right controller ray in VR. `input.screen` = true for ScreenInput.
+- hands.js: `createHands({ scene, loco, input })` -> hands. Original blocky ape hands + forearms (chunky box fingers,
+  curl from fingers values, a fur-toned colour, no Minecraft look). Drawn at the collided hand position (loco.left.last /
+  loco.right.last) like Gorilla Tag so they stop on surfaces. `hands.anchor(side)` -> Object3D in the palm where a held
+  item is parented (item's +Y up along the fist, +Z forward out of the fist). `hands.tip(side, out)` -> world point of
+  the knuckles (hit point). `hands.update(dt)`. `hands.setVisible(bool)`.
+- Tests in node against a fake world (flat ground, walls, steps, a pool of water). Movement feel must match GUTSWING's
+  (same simulated run speed on flat ground within a few %) and never tunnel through blocks at full Gilla speed.
+
+### gameplay.js and friends (C)
+```js
+export function createGameplay({ scene, camera, world, loco, hands, input, audio, settings }) // -> gp
+gp.onTouch(side, speed, surface, point, normal) // main wires loco.onTouch to this (C plays the hand-slap sounds here too)
+gp.update(dt)                                   // every frame after loco.step
+gp.save()                                       // player state now (also every 10 s and on pagehide)
+gp.load() -> { head: Vector3, yaw } | null      // saved player position to resume at (main teleports there)
+gp.inventory                                    // stage two crafting/chests use it (see inventory.js API below)
+export function createAudio() // -> audio: unlock(), play(name, { pos, gain, rate }), loop(name,{gain}) -> {setGain, setPos, stop},
+                              //    setListener(camera), setVolume(0..10). Procedural WebAudio sounds, no files.
+```
+- Breaking: swing a hand into a block with the trigger held (a "mining fist"). Each strike (onTouch with speed > ~1.2 m/s,
+  or the held tool's head passing through a block face at speed) deals damage = swing strength x tool multiplier; a
+  block breaks when damage >= hardness. Crack overlay (our own crack texture, 10 stages) on the damaged block, dig sound,
+  haptic pulse, little block-coloured particles. Damage decays if you stop for a few seconds. Bare hands break anything
+  breakable (slowly); `needs` tier decides whether it drops. Plants break in one touch without the trigger.
+  Without the trigger held, hands only move you (no accidental mining while running).
+- Drops: a small spinning cube (block texture from world.atlas) that falls with simple voxel physics, bobs on the ground,
+  merges with nearby same drops, and is picked up when it comes within ~1 m of the head or a hand (flies in, pop sound),
+  or grabbed with the grip. Full inventory leaves it on the ground. Despawn after 5 minutes.
+- Placing: the selected hotbar item is held in the RIGHT hand (hands.anchor('right')). Holding a block shows a ghost
+  cube at the cell in front of the right knuckles (the cell containing hands.tip + 0.1 m forward), snapped to the grid,
+  only where the cell is replaceable and touches a solid block face, and not where the player's head/body is.
+  Right grip places it there (place sound, pulse). This is physically putting the block where your hand is.
+  Laptop: mouse right places at the raycast face, mouse left hits the raycast block (same damage rules).
+- Hotbar: 9 slots, stacks of 64 (tools 1), shown on the inside of the LEFT wrist in VR (turn your wrist to look) and at
+  the bottom of the screen on the laptop. Left stick flick left/right changes the slot (with a click sound); also the A
+  button cycles forward. B opens/closes a 27-slot backpack panel floating in front of you; poke a slot with a fingertip
+  (or point + trigger) to pick a stack up, poke another to put it/swap. Keep it simple and solid.
+- items.js: item ids >= 256 for non-block items (tools: wood/stone/iron pick, axe, shovel, blade — defined now with tier and
+  speed, made by crafting in stage two). Block items share their block id. `itemInfo(id)`, `makeItemMesh(id, atlas)`.
+- inventory.js: `new Inventory(36)`; slots[i] = { id, count } | null; add(id, n) -> leftover; remove(slot, n); selected 0..8;
+  toJSON/fromJSON; onChange listeners. Used by hud and (later) crafting/chests/multiplayer.
+- Player save: localStorage 'blockbound.player.v1' = { v:1, head:[x,y,z], yaw, inv, selected } per world saveName.
+- Sounds (audio.js): procedural WebAudio, original: hand slaps per surface family (stone, dirt, grass, sand, gravel,
+  wood, leaves, snow, glass, water splash), dig hits and breaks per family, place, pop pickup, hotbar click, swim strokes,
+  ambience loops: wind (louder high up), forest birds by day, crickets at night, waves near ocean, cave drips underground.
+  AudioContext at 48 kHz aware (use ctx.sampleRate everywhere).
+
+### main.js (lead)
+Boot: create renderer (WebXR, local-floor, foveation, 72 Hz), world, collider, loco, input, hands, audio, gameplay.
+Frame: input.sample → loco local poses → snap turn → loco.step → rig → hands.update → world.update → gameplay.update →
+render. Landing page with the BLOCKBOUND mark and PLAY IN VR; ?screen or S = laptop test. window.__dig exposes objects for
+tests.
+
+## Later stages (design for them, don't build them now)
+2: crafting (a crafting bench you poke), furnace, chest, tools, health + hunger + food, fall damage, torches + block light.
+3: original creatures (day animals and night monsters of our own design) with animations.
+4: multiplayer rooms (PeerJS like GUTSWING), see each other's arms, proximity voice, shared edits (world.onChange),
+   host-saved worlds friends return to.
+Keep state changes going through small functions (setBlock, inventory.add/remove) so they can be sent over the network.
+
+## Testing
+No browser or headset in this sandbox. Node tests only: put them in /home/claude/blockbound-tools/<A|B|C>/ (outside the repo).
+`import 'three'` works from /home/claude (node_modules/three links to the vendored build). Keep DOM/WebGL use behind
+functions so pure parts are testable. Before finishing, `node --check` every file you own and run your tests.

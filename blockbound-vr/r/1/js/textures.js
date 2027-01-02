@@ -1,0 +1,228 @@
+// BLOCKBOUND block tiles: every tile in blocks.js TILE_NAMES is painted here in code, 16x16, in our own warm
+// hand-painted pixel style (chunky highlights top-left, soft shadows bottom-right, a small palette per material).
+// paintTile(name) -> Uint8Array(16*16*4) RGBA, row 0 = top (pure: works in node).
+// createTextures(THREE, opts) -> { array: DataArrayTexture (terrain, one layer per tile, repeat wrap, mipmaps),
+//   atlas: { texture: DataTexture 2D with gutters, uv(name) -> [u0, v0, u1, v1] (v0 bottom, v1 top) }, layer(name) }
+import { TILE_NAMES } from './blocks.js';
+
+const S = 16;
+function seedOf(name) { let h = 2166136261; for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rngOf(seed) { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const hex = (s) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+const pal = (...a) => a.map(hex);
+const w = (v) => ((v % S) + S) % S;
+
+class Tile {
+  constructor(name) { this.d = new Uint8Array(S * S * 4); this.r = rngOf(seedOf(name)); }
+  set(x, y, c, a = 255) { const i = (w(y) * S + w(x)) * 4; this.d[i] = c[0]; this.d[i + 1] = c[1]; this.d[i + 2] = c[2]; this.d[i + 3] = a; }
+  get(x, y) { const i = (w(y) * S + w(x)) * 4; return [this.d[i], this.d[i + 1], this.d[i + 2], this.d[i + 3]]; }
+  alpha(x, y) { return this.d[(w(y) * S + w(x)) * 4 + 3]; }
+  shade(x, y, k) { const i = (w(y) * S + w(x)) * 4; for (let c = 0; c < 3; c++) this.d[i + c] = Math.max(0, Math.min(255, Math.round(this.d[i + c] * k))); }
+  // tileable value noise: a random lattice of period p, smoothly interpolated
+  noise(p) {
+    const g = Array.from({ length: p * p }, () => this.r()), cell = S / p, out = new Float32Array(S * S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const fx = x / cell, fy = y / cell, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), G = (a, b) => g[((b % p) + p) % p * p + ((a % p) + p) % p];
+      out[y * S + x] = (G(ix, iy) * (1 - sx) + G(ix + 1, iy) * sx) * (1 - sy) + (G(ix, iy + 1) * (1 - sx) + G(ix + 1, iy + 1) * sx) * sy;
+    }
+    return out;
+  }
+  mix(pw = [0.5, 0.35, 0.15]) { const a = this.noise(2), b = this.noise(4), c = this.noise(8), o = new Float32Array(S * S); for (let i = 0; i < S * S; i++) o[i] = a[i] * pw[0] + b[i] * pw[1] + c[i] * pw[2] + (this.r() - 0.5) * 0.18; return o; }
+  fillPal(P, n = this.mix(), bias = 0) { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const v = Math.max(0, Math.min(0.999, n[y * S + x] + bias)); this.set(x, y, P[Math.floor(v * P.length)]); } }
+  // nearest-two distances to wrapped points (for stones and cells)
+  voronoi(n) { const pts = Array.from({ length: n }, () => [this.r() * S, this.r() * S, this.r()]); return { pts, at: (x, y) => {
+    let d1 = 1e9, d2 = 1e9, k = 0; for (let i = 0; i < n; i++) { let dx = Math.abs(x + 0.5 - pts[i][0]), dy = Math.abs(y + 0.5 - pts[i][1]); dx = Math.min(dx, S - dx); dy = Math.min(dy, S - dy); const d = Math.hypot(dx, dy); if (d < d1) { d2 = d1; d1 = d; k = i; } else if (d < d2) d2 = d; }
+    const p = pts[k]; let ox = x + 0.5 - p[0], oy = y + 0.5 - p[1]; if (ox > S / 2) ox -= S; if (ox < -S / 2) ox += S; if (oy > S / 2) oy -= S; if (oy < -S / 2) oy += S;
+    return { d1, d2, k, ox, oy, v: p[2] }; } }; }
+  blob(cx, cy, size, P, hi, lo) { // a small lump with a highlight up-left and a shadow down-right
+    const px = []; let x = cx, y = cy; for (let i = 0; i < size; i++) { px.push([x, y]); const d = Math.floor(this.r() * 4); if (d === 0) x++; else if (d === 1) x--; else if (d === 2) y++; else y--; }
+    const has = new Set(px.map(([a, b]) => w(a) + ',' + w(b)));
+    for (const [a, b] of px) { this.set(a, b, P[Math.floor(this.r() * P.length)]); }
+    for (const [a, b] of px) { if (!has.has(w(a - 1) + ',' + w(b)) || !has.has(w(a) + ',' + w(b - 1))) { if (hi) this.set(a, b, hi); } else if (lo && (!has.has(w(a + 1) + ',' + w(b)) || !has.has(w(a) + ',' + w(b + 1)))) this.set(a, b, lo); }
+    if (lo) for (const [a, b] of px) { const k = w(a + 1) + ',' + w(b + 1); if (!has.has(k)) { const c = this.get(a + 1, b + 1); this.set(a + 1, b + 1, c.slice(0, 3).map((v) => v * 0.78)); } }
+  }
+  stroke(x, y, len, dx, dy, c, c2) { for (let i = 0; i < len; i++) { this.set(Math.round(x + dx * i), Math.round(y + dy * i), c); if (c2) this.set(Math.round(x + dx * i) + 1, Math.round(y + dy * i) + 1, c2); } }
+}
+
+const STONE = pal('#5d5753', '#6f6863', '#7f7871', '#8e877f', '#9c958c', '#aaa298');
+const DIRT = pal('#5a3921', '#6a4326', '#794e2e', '#875834', '#95643c');
+const GRASS = pal('#4c7a2c', '#5a8b34', '#679b3c', '#76ab45', '#86bb4f', '#97c95c');
+const SAND = pal('#cdb27a', '#d7bd85', '#dfc78f', '#e6d09a', '#eed9a6');
+const SNOWP = pal('#d6e0ea', '#e2e9f0', '#ebf1f6', '#f3f7fa', '#fbfdfe');
+
+function painted(t, P, pw, bias) { t.fillPal(P, t.mix(pw), bias); }
+function stoneBase(t, P = STONE, cracks = 3) {
+  painted(t, P, [0.45, 0.35, 0.2], 0.05);
+  for (let i = 0; i < cracks; i++) { let x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); const n = 3 + Math.floor(t.r() * 3); for (let k = 0; k < n; k++) { t.set(x, y, P[0]); t.set(x, y + 1, P[P.length - 2]); x += t.r() < 0.6 ? 1 : 0; y += t.r() < 0.35 ? 1 : t.r() < 0.2 ? -1 : 0; } }
+}
+function cobbleBase(t, P, mortar) {
+  const vo = t.voronoi(7);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const c = vo.at(x, y);
+    if (c.d2 - c.d1 < 1.15) { t.set(x, y, mortar); continue; }
+    const lit = -(c.ox + c.oy) / 5 + (c.v - 0.5) * 0.8 + (t.r() - 0.5) * 0.35, idx = Math.max(0, Math.min(P.length - 1, Math.floor(2 + lit * 2)));
+    t.set(x, y, P[idx]);
+  }
+}
+function grassTop(t) { painted(t, GRASS, [0.4, 0.35, 0.25], -0.05); for (let i = 0; i < 46; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S), hi = t.r() < 0.5; t.set(x, y, hi ? GRASS[5] : GRASS[4]); t.set(x, y + 1, hi ? GRASS[2] : GRASS[1]); } }
+function capOn(t, base, P, edge, depth, drip) {
+  base(t);
+  const n = t.noise(4);
+  for (let x = 0; x < S; x++) {
+    let d = depth + Math.floor(n[x] * 2.4) + (t.r() < drip ? 1 + Math.floor(t.r() * 2) : 0);
+    for (let y = 0; y < d; y++) { const v = Math.max(0, Math.min(0.999, 0.55 + (t.r() - 0.5) * 0.5 - y * 0.06 + (y === 0 ? 0.25 : 0))); t.set(x, y, P[Math.floor(v * P.length)]); }
+    t.set(x, d, edge);
+  }
+}
+function dirt(t) {
+  painted(t, DIRT, [0.35, 0.4, 0.25], 0.02);
+  for (let i = 0; i < 5; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); t.set(x, y, hex('#a68d6e')); t.set(x + 1, y, hex('#927a5c')); t.set(x, y - 1, hex('#c2aa88')); }
+  for (let i = 0; i < 8; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), DIRT[0]);
+}
+function rings(t, P, bark, centre) {
+  const wob = t.noise(4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = x - 7.5, dy = y - 7.5, m = Math.max(Math.abs(dx), Math.abs(dy)), d = Math.hypot(dx, dy) * 0.55 + m * 0.45 + wob[y * S + x] * 0.9;
+    if (m >= 7) { t.set(x, y, bark[Math.floor(t.r() * bark.length)]); continue; }
+    t.set(x, y, d < 1.3 ? centre : P[Math.floor(d * 0.95) % 2 === 0 ? 0 : 1]);
+  }
+  for (let i = 0; i < 4; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), P[1]);
+}
+function bark(t, P, seamEvery) {
+  const n = t.noise(8);
+  for (let x = 0; x < S; x++) { const base = 1 + ((x * 7) % 5 === 0 ? 1 : 0) + (x % seamEvery === 0 ? -1 : 0); for (let y = 0; y < S; y++) { const v = base + (n[y * S + x] - 0.5) * 2.2 + (t.r() - 0.5) * 0.6; t.set(x, y, P[Math.max(0, Math.min(P.length - 1, Math.round(v)))]); } }
+  for (let i = 0; i < 6; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S), n2 = 3 + Math.floor(t.r() * 4); for (let k = 0; k < n2; k++) { t.set(x, y + k, P[0]); t.set(x + 1, y + k, P[P.length - 1]); } }
+}
+function leaves(t, P, holes, needles) {
+  const n = t.mix([0.12, 0.45, 0.43]), sorted = Array.from(n).sort((p, q) => p - q), cut = sorted[Math.floor(holes * n.length)], top = sorted[n.length - 1];
+  for (let i = 0; i < n.length; i++) n[i] = (n[i] - cut) / Math.max(1e-6, top - cut) * (1 - holes) + holes; // holes = that share of the pixels
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const v = n[y * S + x];
+    if (v < holes) { t.set(x, y, P[0], 0); continue; }
+    t.set(x, y, P[Math.max(0, Math.min(P.length - 1, Math.floor((v - holes) / (1 - holes) * P.length * 1.15)))]);
+  }
+  if (needles) for (let i = 0; i < 26; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); if (t.alpha(x, y)) { t.set(x, y, P[P.length - 1]); t.set(x + 1, y + 1, P[1]); } }
+  else for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (t.alpha(x, y) && !t.alpha(x - 1, y - 1) && t.r() < 0.7) t.set(x, y, P[P.length - 1]);
+}
+function ore(t, P, hi, lo, n, size, base = STONE) {
+  stoneBase(t, base, 2);
+  for (let i = 0; i < n; i++) t.blob(2 + Math.floor(t.r() * 12), 2 + Math.floor(t.r() * 12), size + Math.floor(t.r() * 2), P, hi, lo);
+}
+function plant(t) { for (let i = 0; i < S * S; i++) t.d[i * 4 + 3] = 0; }
+function blade(t, x, h, lean, P) { for (let k = 0; k < h; k++) { const y = 15 - k, xx = Math.round(x + lean * k * k / (h * 1.6)); const c = P[Math.min(P.length - 1, Math.floor((k / h) * P.length))]; t.set(xx, y, c); if (k < h * 0.4 && t.r() < 0.5) t.set(xx + 1, y, P[0]); } }
+
+const PAINT = {
+  stone: (t) => stoneBase(t),
+  cobble: (t) => cobbleBase(t, pal('#5a544f', '#6c655f', '#7d766f', '#8e867e', '#a0988e', '#b0a89d'), hex('#433d39')),
+  mossy_cobble: (t) => { cobbleBase(t, pal('#5a544f', '#6c655f', '#7d766f', '#8e867e', '#a0988e', '#b0a89d'), hex('#3d3a33')); const n = t.noise(4), M = pal('#44702a', '#558634', '#679a3f', '#7aad4b'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const v = n[y * S + x] + (y < 5 ? 0.18 : 0) + (t.r() - 0.5) * 0.2; if (v > 0.62) t.set(x, y, M[Math.min(3, Math.floor((v - 0.62) * 10))]); } },
+  dirt,
+  grass_top: grassTop,
+  grass_side: (t) => capOn(t, dirt, GRASS.map((c) => c.map((v) => v * 0.86)), hex('#3e5a23'), 4, 0.35),
+  sand: (t) => { painted(t, SAND, [0.35, 0.4, 0.25], 0); for (let i = 0; i < 14; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), SAND[0].map((v) => v * 0.9)); for (let i = 0; i < 8; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#f7e8bf')); for (let y = 3; y < S; y += 6) for (let x = 0; x < S; x++) if (t.r() < 0.55) t.shade(x, y + Math.round(Math.sin(x * 0.8) * 0.8), 0.94); },
+  sandstone: (t) => { const B2 = pal('#c9a96e', '#d3b579', '#dcc085', '#e4ca91'); const n = t.noise(8); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const band = y < 4 ? 2 : y < 9 ? 1 : y < 13 ? 2 : 1; t.set(x, y, B2[Math.max(0, Math.min(3, band + Math.round((n[y * S + x] - 0.5) * 1.6)))]); } for (let x = 0; x < S; x++) { t.set(x, 4, hex('#b4925c')); t.set(x, 9, t.r() < 0.7 ? hex('#b4925c') : B2[0]); t.set(x, 13, hex('#bd9c65')); t.set(x, 0, B2[3]); } for (let i = 0; i < 6; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#a8874f')); },
+  sandstone_top: (t) => { painted(t, pal('#d3b77f', '#dbc189', '#e2ca93', '#e9d39e'), [0.3, 0.4, 0.3], 0); for (let i = 0; i < S; i++) { t.set(i, 0, hex('#efdcab')); t.set(0, i, hex('#efdcab')); t.set(i, 15, hex('#bf9f68')); t.set(15, i, hex('#bf9f68')); } },
+  gravel: (t) => { t.fillPal(pal('#4f4843', '#5b544e'), t.noise(8)); const P = pal('#8e857d', '#a09589', '#766d66', '#b3a898', '#8a7a6a', '#9a8f86'); for (let i = 0; i < 26; i++) t.blob(Math.floor(t.r() * S), Math.floor(t.r() * S), 2 + Math.floor(t.r() * 3), [P[Math.floor(t.r() * P.length)]], hex('#c4baab'), hex('#5e5650')); },
+  snow: (t) => { painted(t, SNOWP, [0.4, 0.35, 0.25], 0.1); for (let i = 0; i < 6; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), [255, 255, 255]); for (let i = 0; i < 6; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#c7d4e2')); },
+  snow_side: (t) => capOn(t, dirt, SNOWP, hex('#b9c7d6'), 4, 0.35),
+  ice: (t) => { painted(t, pal('#8dbbe0', '#9ac6e8', '#a7d0ee', '#b5daf3', '#c3e3f6'), [0.5, 0.3, 0.2], 0); for (let k = 0; k < 2; k++) { const x0 = Math.floor(t.r() * S), y0 = Math.floor(t.r() * S), n = 5 + Math.floor(t.r() * 5); t.stroke(x0, y0, n, 1, -1, hex('#e6f4fc')); } for (let i = 0; i < 5; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#7aa9d2')); },
+  water: (t) => { painted(t, pal('#275f97', '#2f6ba5', '#3878b2', '#4384bd'), [0.5, 0.35, 0.15], 0); for (let y = 2; y < S; y += 5) for (let x = 0; x < S; x++) if ((x + y) % 7 < 3) t.set(x, y + (x % 7 < 2 ? 0 : 1), hex('#6aa5d6')); },
+  oak_log: (t) => bark(t, pal('#463020', '#563b26', '#664830', '#765439', '#866142'), 4),
+  oak_log_top: (t) => rings(t, pal('#c09058', '#a87a47'), pal('#563b26', '#664830', '#765439'), hex('#8a6238')),
+  planks: (t) => {
+    const P = pal('#b5834c', '#a9783f', '#bd8c55', '#ae7d45'), n = t.noise(8);
+    for (let b = 0; b < 4; b++) { const base = P[b % 4], jx = Math.floor(t.r() * 12) + 2;
+      for (let y = b * 4; y < b * 4 + 4; y++) for (let x = 0; x < S; x++) { const k = 0.9 + n[y * S + x] * 0.18 + (y === b * 4 ? 0.07 : 0) + (t.r() < 0.12 ? -0.08 : 0); t.set(x, y, base.map((v) => v * k)); }
+      for (let x = 0; x < S; x++) t.set(x, b * 4 + 3, hex('#6f4a26'));
+      for (let y = b * 4; y < b * 4 + 3; y++) t.set(jx, y, hex('#7a522b'));
+      t.set(jx + 2, b * 4 + 1, hex('#5a3d22'));
+    }
+  },
+  oak_leaves: (t) => leaves(t, pal('#3c6a22', '#4a7d29', '#5a9032', '#6ca23c', '#80b549', '#93c657'), 0.2, false),
+  pine_log: (t) => bark(t, pal('#3a2415', '#482d1b', '#573822', '#654229', '#724c30'), 3),
+  pine_log_top: (t) => rings(t, pal('#a57a4c', '#8d653d'), pal('#482d1b', '#573822', '#654229'), hex('#6e4c2c')),
+  pine_leaves: (t) => leaves(t, pal('#1c4430', '#235338', '#2b6241', '#36714b', '#438157', '#519063'), 0.16, true),
+  core: (t) => {
+    painted(t, pal('#1b161e', '#231d27', '#2c2530', '#352d39', '#3f3643'), [0.45, 0.35, 0.2], 0);
+    for (let v = 0; v < 3; v++) { let x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); const n = 5 + Math.floor(t.r() * 5); for (let k = 0; k < n; k++) { t.set(x, y, k % 3 === 1 ? hex('#d2572b') : hex('#8a2f18')); if (t.r() < 0.2) t.set(x, y, hex('#f08a3c')); x += t.r() < 0.5 ? 1 : 0; y += t.r() < 0.5 ? 1 : -1; } }
+  },
+  coal_ore: (t) => ore(t, pal('#221f1e', '#2c2827', '#34302e'), hex('#5d5755'), hex('#151313'), 6, 5),
+  iron_ore: (t) => ore(t, pal('#c48a62', '#d69f78'), hex('#f0caa8'), hex('#8b5a3e'), 4, 5),
+  gold_ore: (t) => ore(t, pal('#e1ab35', '#f0c550'), hex('#fff0a0'), hex('#a0721c'), 4, 5),
+  glint_ore: (t) => {
+    stoneBase(t, pal('#4d4852', '#59545e', '#66606b', '#736d78', '#807a85'), 2);
+    for (let i = 0; i < 3; i++) { const cx = 3 + Math.floor(t.r() * 10), cy = 3 + Math.floor(t.r() * 10);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const m = Math.abs(dx) + Math.abs(dy); if (m > 2) continue; t.set(cx + dx, cy + dy, m === 2 ? hex('#7a5cc8') : dx < 0 || dy < 0 ? hex('#8ff0e4') : hex('#35b8b0')); }
+      t.set(cx - 1, cy - 1, hex('#e8fffb')); }
+  },
+  clay: (t) => { painted(t, pal('#8e94a1', '#989eaa', '#a2a7b3', '#acb1bc', '#b6bbc5'), [0.6, 0.3, 0.1], 0); for (let y = 2; y < S; y += 4) for (let x = 0; x < S; x++) if (t.r() < 0.6) t.shade(x, y, 0.95); for (let i = 0; i < 5; i++) t.set(Math.floor(t.r() * S), Math.floor(t.r() * S), hex('#c6cad3')); },
+  cactus_side: (t) => {
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const m = x % 4; t.set(x, y, m === 1 ? hex('#6b9d45') : m === 3 ? hex('#3c6526') : hex('#507f33')); if (t.r() < 0.1) t.shade(x, y, 0.92); }
+    for (let x = 1; x < S; x += 4) for (let y = (x * 3) % 4; y < S; y += 4) { t.set(x, y, hex('#eae2b6')); t.set(x + 1, y, hex('#c9c08e')); }
+    for (let y = 0; y < S; y++) { t.shade(0, y, 0.85); t.shade(15, y, 0.85); }
+  },
+  cactus_top: (t) => { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const m = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); t.set(x, y, m > 6.5 ? hex('#3c6526') : m > 5.5 ? hex('#507f33') : m < 1.5 ? hex('#86b85a') : hex('#5f9240')); } for (let i = 2; i < 14; i += 3) { t.set(i, 2, hex('#eae2b6')); t.set(2, i, hex('#eae2b6')); t.set(13, i, hex('#eae2b6')); t.set(i, 13, hex('#eae2b6')); } },
+  glass: (t) => { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) t.set(x, y, hex('#cfe6ee'), 0); const F = hex('#d9eef5'), D = hex('#9fbfcb'); for (let i = 0; i < S; i++) { t.set(i, 0, F); t.set(0, i, F); t.set(i, 15, D); t.set(15, i, D); } t.stroke(3, 6, 4, 1, -1, hex('#f1fbfe')); t.stroke(4, 7, 2, 1, -1, hex('#f1fbfe')); t.stroke(9, 12, 3, 1, -1, hex('#eaf7fb')); },
+  tall_grass: (t) => { plant(t); const P = pal('#3f6a24', '#4f7f2c', '#5f9135', '#72a53f', '#86b84c', '#9ac95a'); for (let i = 0; i < 8; i++) blade(t, 1 + Math.floor(t.r() * 14), 6 + Math.floor(t.r() * 9), (t.r() - 0.5) * 5, P); },
+  bloom_red: (t) => {
+    plant(t); const G = pal('#3f6a24', '#4f7f2c', '#5f9135'); for (let y = 8; y < S; y++) t.set(7 + (y > 12 ? 1 : 0), y, G[1]);
+    t.stroke(8, 12, 3, 1, -1, G[2]); t.stroke(6, 13, 2, -1, -1, G[0]);
+    const P = hex('#d2572b'), L = hex('#ee7a45'), D = hex('#9c3418');
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const r = Math.hypot(dx, dy); if (r > 3.3) continue; const ang = Math.atan2(dy, dx), petal = Math.cos(ang * 5) > -0.2 || r < 2; if (!petal) continue; t.set(7 + dx, 5 + dy, dy > 1 ? D : dx + dy < -1 ? L : P); }
+    t.set(7, 5, hex('#e7b43c')); t.set(8, 5, hex('#e7b43c')); t.set(7, 4, hex('#f5d36a'));
+  },
+  bloom_gold: (t) => {
+    plant(t); const G = pal('#3f6a24', '#4f7f2c', '#5f9135'); for (let y = 7; y < S; y++) t.set(8, y, G[1]);
+    t.stroke(9, 12, 3, 1, -1, G[2]); t.stroke(7, 11, 3, -1, -1, G[0]);
+    const P = hex('#e7b43c'), L = hex('#f7dc78'), D = hex('#b07c1f');
+    for (let y = 1; y <= 7; y++) { const half = y < 3 ? 1 : y < 6 ? 2 : 3; for (let dx = -half; dx <= half; dx++) t.set(8 + dx, y, dx === -half ? L : dx === half ? D : y === 7 && dx % 2 === 0 ? D : P); }
+    t.set(8, 6, hex('#8a5a1a')); t.set(7, 2, hex('#fff3b0'));
+  },
+  dead_bush: (t) => {
+    plant(t); const P = pal('#5e4328', '#7a5a36', '#946e42');
+    const branch = (x, y, dx, n, depth) => { for (let k = 0; k < n; k++) { t.set(Math.round(x), y, P[Math.min(2, depth)]); x += dx; y--; if (y < 1) return; if (k > 1 && t.r() < 0.28 && depth < 2) branch(x, y, -dx * (0.6 + t.r()), n - k, depth + 1); } };
+    branch(7.5, 15, -0.5, 10, 0); branch(8.5, 15, 0.6, 11, 0); branch(8, 15, 0.05, 7, 1);
+  },
+  basalt: (t) => { const P = pal('#34373d', '#3e4248', '#494d54', '#53575e', '#5e626a'); const n = t.noise(4); const seams = [0, 4 + Math.floor(t.r() * 2), 9 + Math.floor(t.r() * 2), 13]; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = seams.includes(x), r = seams.includes(x - 1); t.set(x, y, s ? hex('#26282d') : P[Math.max(0, Math.min(4, Math.round(1.5 + (n[y * S + x] - 0.5) * 2 + (r ? 1.4 : 0) + (t.r() - 0.5) * 0.7)))]); } for (let i = 0; i < 4; i++) { const x = Math.floor(t.r() * S), y = Math.floor(t.r() * S); t.stroke(x, y, 2, 1, 0, hex('#26282d')); } },
+  basalt_top: (t) => { const vo = t.voronoi(5), P = pal('#3e4248', '#494d54', '#53575e', '#5e626a'); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const c = vo.at(x, y); t.set(x, y, c.d2 - c.d1 < 1 ? hex('#25272c') : P[Math.max(0, Math.min(3, Math.floor(c.v * 3 + (-(c.ox + c.oy) / 8) + 0.5)))]); } },
+};
+
+export function paintTile(name) {
+  const t = new Tile(name), f = PAINT[name];
+  if (f) f(t); else { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) t.set(x, y, (x >> 2 ^ y >> 2) & 1 ? [230, 60, 200] : [40, 20, 40]); }
+  return t.d;
+}
+export const PAINTED = Object.keys(PAINT);
+
+// All layers bottom-row-first (texture v goes up), one after another.
+export function paintLayers() {
+  const N = TILE_NAMES.length, data = new Uint8Array(S * S * 4 * N);
+  TILE_NAMES.forEach((name, l) => { const px = paintTile(name); for (let y = 0; y < S; y++) data.set(px.subarray(y * S * 4, (y + 1) * S * 4), l * S * S * 4 + (S - 1 - y) * S * 4); });
+  return data;
+}
+// A 2D atlas with 2-pixel gutters (edge pixels repeated) so mipmaps don't bleed between tiles.
+export function paintAtlas() {
+  const N = TILE_NAMES.length, C = 20, G = 2, cols = 8, rows = Math.ceil(N / cols), W = cols * C, H = rows * C, data = new Uint8Array(W * H * 4), uvs = {};
+  TILE_NAMES.forEach((name, l) => {
+    const px = paintTile(name), cx = l % cols, cy = Math.floor(l / cols), x0 = cx * C, y0 = H - (cy + 1) * C; // y0: bottom data row of the cell
+    for (let y = -G; y < S + G; y++) for (let x = -G; x < S + G; x++) {
+      const sx = Math.max(0, Math.min(S - 1, x)), sy = Math.max(0, Math.min(S - 1, y)), s = (sy * S + sx) * 4, d = ((y0 + G + (S - 1 - y)) * W + x0 + G + x) * 4;
+      data[d] = px[s]; data[d + 1] = px[s + 1]; data[d + 2] = px[s + 2]; data[d + 3] = px[s + 3];
+    }
+    uvs[name] = [(x0 + G) / W, (y0 + G) / H, (x0 + G + S) / W, (y0 + G + S) / H];
+  });
+  return { data, W, H, uvs };
+}
+
+export function createTextures(THREE, { anisotropy = 1 } = {}) {
+  const N = TILE_NAMES.length;
+  const array = new THREE.DataArrayTexture(paintLayers(), S, S, N);
+  array.format = THREE.RGBAFormat; array.type = THREE.UnsignedByteType; array.colorSpace = THREE.SRGBColorSpace;
+  array.wrapS = array.wrapT = THREE.RepeatWrapping; array.magFilter = THREE.NearestFilter; array.minFilter = THREE.NearestMipmapLinearFilter;
+  array.generateMipmaps = true; array.anisotropy = anisotropy; array.needsUpdate = true;
+  const A = paintAtlas();
+  const tex = new THREE.DataTexture(A.data, A.W, A.H, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
+  const fallback = [0, 0, 16 / A.W, 16 / A.H];
+  return { array, layers: N, layer: (name) => TILE_NAMES.indexOf(name), atlas: { texture: tex, uv: (name) => A.uvs[name] || fallback, size: [A.W, A.H] } };
+}
